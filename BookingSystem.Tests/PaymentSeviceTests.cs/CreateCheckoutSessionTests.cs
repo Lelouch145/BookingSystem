@@ -42,8 +42,9 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     {
         var (helper, _, dbContext, logger, mock, _, _, dbContextFactory, _, _, _) = await CreateSetupCheckout();
         var newUser = helper.CreateNewUser();
+        var cache = helper.DistributedCache();
         await dbContext.SaveChangesAsync();
-        var service = new PaymentService(dbContext, mock.Object, logger, dbContextFactory);
+        var service = new PaymentService(dbContext, mock.Object, logger, dbContextFactory, cache);
 
         var startPayment = await service.StartPaymentAsync(newUser.Id, 0);
 
@@ -99,6 +100,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
 
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync(
             It.IsAny<decimal>(),
             It.IsAny<string>(),
@@ -109,7 +111,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
                 CheckoutUrl = "https://example.com"
             });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
         var firstPayment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.none, firstPayment.ErrorMessage);
 
@@ -122,7 +124,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_Success60Minutes()
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync(
             It.IsAny<decimal>(),
             It.IsAny<string>(),
@@ -133,7 +135,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
                 CheckoutUrl = "https//example.com"
             });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         mock.Verify(x => x.CreateCheckoutSessionAsync(
@@ -146,7 +148,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_Success90Minutes()
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync(
             It.IsAny<decimal>(),
             It.IsAny<string>(),
@@ -160,7 +162,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         Assert.NotNull(changeDuration);
         changeDuration.EndTime = changeDuration.EndTime.AddMinutes(30);
         await dbContext.SaveChangesAsync();
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         mock.Verify(x => x.CreateCheckoutSessionAsync(
@@ -174,7 +176,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_FirstSaveChangesFails()
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync(
             It.IsAny<decimal>(),
             It.IsAny<string>(),
@@ -192,7 +194,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             .Options;
         await using var interceptedContext = new AppDbContext(options);
 
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         mock.Verify(x => x.CreateCheckoutSessionAsync(
             It.IsAny<decimal>(),
@@ -206,7 +208,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_StripeFails()
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync(
             It.IsAny<decimal>(),
             It.IsAny<string>(),
@@ -215,7 +217,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             {
                 ErrorMessage = Error.StripeServiceUnavailable
             });
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.StripeServiceUnavailable, payment.ErrorMessage);
@@ -224,7 +226,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_SecondSaveChangesFails()
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync
         (
             It.IsAny<decimal>(),
@@ -245,7 +247,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         
         await using var interceptedContext = new AppDbContext(options);
 
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.CouldNotsaveCheckoutSessionId, payment.ErrorMessage);
@@ -254,7 +256,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_ExpireCheckoutSessionFails()
     {
        var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync
         (
             It.IsAny<decimal>(),
@@ -279,7 +281,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             It.IsAny<string>()))
         .ThrowsAsync(new StripeException("Simulated Stripe failure"));
 
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.StripeSessionStateUnknown, payment.ErrorMessage);
@@ -288,7 +290,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_ExpireCheckoutSessionSucceeds()
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync
         (
             It.IsAny<decimal>(),
@@ -302,8 +304,12 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         mock.Setup(x => x.ExpireCheckoutSessionAsync
         (
             It.IsAny<string>()
-        ))
-        .Returns(Task.CompletedTask);
+        )).ReturnsAsync(new PaymentStatusResponse
+        {
+            SessionStatus = "expired",
+            PaymentStatus = "unpaid",
+            ErrorMessage = Error.none
+        });
         var interceptor = new UpdateExceptionSecond();
 
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -312,7 +318,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             .Options;
         
         await using var interceptedContext = new AppDbContext(options);
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         var getPayment = await dbContext.PaymentModell.AsNoTracking().FirstOrDefaultAsync(x => x.BookingId == createBooking.ClientBooking.Id);
@@ -323,7 +329,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
     public async Task StartPayment_RecoveryDatabaseFails()
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, _, createBooking, _, newUser) = await CreateSetupCheckout();
-
+        var cache = helper.DistributedCache();
         mock.Setup(x => x.CreateCheckoutSessionAsync
         (
             It.IsAny<decimal>(),
@@ -338,7 +344,12 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         (
             It.IsAny<string>()
         ))
-        .Returns(Task.CompletedTask);
+        .ReturnsAsync(new PaymentStatusResponse
+        {
+            SessionStatus = "expired",
+            PaymentStatus = "unpaid",
+            ErrorMessage = Error.none
+        });
         var interceptor = new UpdateExceptionSecond();
 
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -357,7 +368,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         factoryMock.Setup(x => x.CreateDbContext())
             .Returns(() => new AppDbContext(recoveryOptions));
         
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, factoryMock.Object);
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, factoryMock.Object, cache);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
 
@@ -381,7 +392,7 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
 
         var mock = new Mock<IPaymentProvider>();
         var paymentLogger = NullLogger<PaymentService>.Instance;
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
         var stripeClient = new StripeClient();
 
 

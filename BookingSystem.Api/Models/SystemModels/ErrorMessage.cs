@@ -67,6 +67,23 @@ public enum Error
     PaymentFailureConcurrencyConflict,
     PaymentFailureUpdateFailed,
     PaymentSuccessConcurrencyConflict,
-    PaymentSuccessUpdateFailed
+    PaymentSuccessUpdateFailed,
+    CouldNotSetPaymentStatusToExpired,
+    PaymentExpirationNotChangedWaitingFurtherValidation,
+    ExpiredSessionStatusIsNull,
+    PaymentIsAlreadyExpired,
+    ExpirationLimitIsStillActive,
+    ExpirationAtUtcDoesNotHaveValue,
+    CouldNotFindBookingSlotsForTheBooking,
+    PaymentExpirationUpdateFailed,
+    PaymentExpirationConcurrencyConflict,
+    PaymentProcessingConcurrencyConflict,
+    PaymentProcessingUpdateFailed,
+    PaymentStatusAlreadyFailed,
+    PaymentIntentStatusIsNull,
+    BookingSlotReleaseConcurrencyConflict,
+    BookingSlotReleaseFailed,
+    PaymentStatePreventsReservationRelease,
+    UnknownStatus
 
 }

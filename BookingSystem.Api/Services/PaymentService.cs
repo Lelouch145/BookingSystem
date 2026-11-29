@@ -1,30 +1,47 @@
 using System.Data.Common;
 using System.IO.Compression;
 using BookingSystem.Api.Database;
+using BookingSystem.Api.Models.ResponseModel;
 using BookingSystem.Api.Models.StripeModels;
 using BookingSystem.Api.Models.SystemModels;
 using BookingSystem.Api.Services.interfaces;
 using BookingSystem.Api.Services.PaymentProviders;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.VisualBasic;
+using BookingSystem.Api.Models.Enums;
 using Stripe;
+using Microsoft.Extensions.Caching.Distributed;
+using StackExchange.Redis;
+using Microsoft.Identity.Client;
 
 namespace BookingSystem.Api.Services;
 
 public class PaymentService : IPaymentService
 {
     private const string Currency = "SEK";
+    private const string BookingsAll = "bookings:all";
+    private const string BookingsUser = "bookings:user:";
+    private const string Availability = "Availability";
     private readonly AppDbContext _dbContext;
     private readonly IPaymentProvider _stripePaymentProvider;
     private readonly ILogger<PaymentService> _logger;
     private readonly IDbContextFactory<AppDbContext> _dbContextFactory;
+    private readonly IDistributedCache _cache;
+    private static readonly SaveOptions BookingSlotReleaseOption = new
+    (
+        ConcurrencyLog: "Concurrency conflict while releasing booking slots for booking {BookingId}",
+        UpdateLog: 	"Failed to release booking slots for booking {BookingId}",
+        ConcurrencyError: Error.BookingSlotReleaseConcurrencyConflict,
+        UpdateError: Error.BookingSlotReleaseFailed  
+    );
 
-    public PaymentService(AppDbContext dbContext, IPaymentProvider stripePaymentProvider, ILogger<PaymentService> logger, IDbContextFactory<AppDbContext> dbContextFactory)
+    public PaymentService(AppDbContext dbContext, IPaymentProvider stripePaymentProvider, ILogger<PaymentService> logger, IDbContextFactory<AppDbContext> dbContextFactory, IDistributedCache cache)
     {
         _dbContext = dbContext;
         _stripePaymentProvider = stripePaymentProvider;
         _logger = logger;
         _dbContextFactory = dbContextFactory;
+        _cache = cache;
     }
 
 
@@ -32,7 +49,7 @@ public class PaymentService : IPaymentService
     {
         var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.UserId == userId  && x.Id == bookingId);
 
-        var validate = ValidateBooking(getBooking);
+        var validate = ValidateStartPaymentBooking(getBooking);
 
         if(validate != Error.none)
         {
@@ -242,7 +259,12 @@ public class PaymentService : IPaymentService
             };
         }
 
-        if(getBooking.Status != BookingStatus.PendingPayment || getPayment.Status != PaymentStatus.Pending)
+        var validState = 
+        getBooking.Status == BookingStatus.PendingPayment && 
+            (getPayment.Status == PaymentStatus.Pending ||
+                getPayment.Status == PaymentStatus.Processing);
+
+        if(!validState)
         {
             return new PaymentConfirmationResponse
             {
@@ -379,7 +401,15 @@ public class PaymentService : IPaymentService
                 Success = true
             };
         }
-        if(getPayment.Status != PaymentStatus.Pending || getBooking.Status != BookingStatus.PendingPayment)
+        var validState =
+            (getBooking.Status == BookingStatus.PendingPayment &&
+                (getPayment.Status == PaymentStatus.Pending ||
+                    getPayment.Status == PaymentStatus.Processing))
+            ||
+            (getBooking.Status == BookingStatus.Cancelled &&
+                getPayment.Status == PaymentStatus.Processing);
+
+        if (!validState)
         {
             return new PaymentConfirmationResponse
             {
@@ -438,8 +468,339 @@ public class PaymentService : IPaymentService
 
     }
 
+    public async Task<ExpirationModel> HandlePaymentExpirationAsync(int bookingId, CancellationToken cancellationToken)
+    {
+        var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.Id == bookingId, cancellationToken);
 
-    private Error ValidateBooking(Booking? booking)
+        var validate = ValidateHandlePaymentExpirationBooking(getBooking);
+
+        if(validate != Error.none)
+        {
+            return new ExpirationModel
+            {
+                ErrorMessage = validate
+            };
+        }
+        if(getBooking!.Status == BookingStatus.Completed || getBooking.Status == BookingStatus.Cancelled ||
+         getBooking.Status == BookingStatus.Confirmed)
+        {
+            return new ExpirationModel
+            {
+                Success = true,
+                Expiration = ExpirationOutcome.AlreadyHandled
+            };
+        }
+        if(getBooking!.ExpiresAtUtc > DateTime.UtcNow)
+        {
+            return new ExpirationModel
+            {
+                Success = false,
+                ErrorMessage = Error.ExpirationLimitIsStillActive
+            };
+        }
+
+        var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.BookingId == getBooking!.Id 
+        && (x.Status == PaymentStatus.Pending || x.Status == PaymentStatus.Processing), cancellationToken);
+
+        if(getPayment == null)
+        {
+            return await HandleNoActivePaymentAsync(cancellationToken, bookingId, getBooking);
+        }
+        
+        if(getPayment.StripeCheckOutSessionId == null)
+        {
+            return new ExpirationModel
+            {
+                Success = false,
+                ErrorMessage = Error.CheckoutSessionIdIsNull
+            };
+        }
+
+        var stripeExpiration = await _stripePaymentProvider.ExpireCheckoutSessionAsync(getPayment.StripeCheckOutSessionId);
+
+        if(stripeExpiration.ErrorMessage != Error.none && stripeExpiration.ErrorMessage != Error.PaymentExpirationNotChangedWaitingFurtherValidation)
+        {
+            return new ExpirationModel
+            {
+                Success = false,
+                ErrorMessage = stripeExpiration.ErrorMessage
+            };
+        }
+        if(stripeExpiration.ErrorMessage == Error.PaymentExpirationNotChangedWaitingFurtherValidation)
+        {
+            if(stripeExpiration.SessionStatus == "complete" && stripeExpiration.PaymentStatus == "unpaid")
+            {
+                return await HandleCompletedUnpaidSessionAsync(stripeExpiration, bookingId, getBooking, getPayment, cancellationToken);
+            }
+            if(stripeExpiration.SessionStatus == "complete" && stripeExpiration.PaymentStatus == "paid")
+            {
+                var handleSuccess = await HandlePaymentSucceededAsync(getBooking.UserId, bookingId, getPayment.Id);
+
+                if(handleSuccess.ErrorMessage != Error.none)
+                {
+                    return new ExpirationModel
+                    {
+                        Success = false,
+                        ErrorMessage = handleSuccess.ErrorMessage
+                    };
+                }
+                return new ExpirationModel
+                {
+                    Success = true,
+                    Expiration = ExpirationOutcome.Confirmed
+                };
+            }
+        }
+        if(stripeExpiration.SessionStatus == "expired" && stripeExpiration.PaymentStatus == "unpaid")
+        {
+            return await HandleExpiredUnpaidSessionAsync(bookingId, cancellationToken, getPayment, getBooking);
+        }
+        return new ExpirationModel
+        {
+            Success = false,
+            ErrorMessage = Error.UnknownStatus
+        };
+        
+    }
+
+    private async Task<ExpirationModel> HandleProcessingPaymentAsync(int bookingId, Booking getBooking, PaymentModell getPayment, CancellationToken cancellationToken)
+    {
+        var deadline = getBooking.ExpiresAtUtc!.Value.AddMinutes(30);
+        if(getPayment.Status == PaymentStatus.Pending)
+        {
+            getPayment.Status = PaymentStatus.Processing;
+
+            var saveOptions = new SaveOptions
+            (ConcurrencyLog: "Concurrency conflict while setting payment to Processing for booking {BookingId}",
+            UpdateLog: "Failed to save Processing status for payment associated with booking {BookingId}",
+            ConcurrencyError: Error.PaymentProcessingConcurrencyConflict,
+            UpdateError: Error.PaymentProcessingUpdateFailed
+            );
+
+            var saveChanges = await SaveChangesHandling(bookingId, saveOptions);
+
+            if(saveChanges != Error.none)
+            {
+                return new ExpirationModel
+                {
+                    ErrorMessage = saveChanges
+                };
+            }
+        
+        }
+
+        if(getPayment.Status == PaymentStatus.Processing)
+        {
+            if(DateTime.UtcNow >= deadline)
+            {
+                var getBookingSlots = await _dbContext.BookingSlots.Where(x => x.BookingId == bookingId).ToListAsync();
+                if(getBookingSlots.Count == 0)
+                {
+                    return new ExpirationModel
+                    {
+                        ErrorMessage = Error.CouldNotFindBookingSlotsForTheBooking
+                    };
+                }
+                getBooking.Status = BookingStatus.Cancelled;
+                _dbContext.RemoveRange(getBookingSlots);
+
+                var saveOptions = new SaveOptions
+                (
+                   ConcurrencyLog:  "Concurrency conflict while expiring booking {BookingId}",
+                   UpdateLog: "Failed to save payment expiration changes for booking {BookingId}",
+                   ConcurrencyError: Error.PaymentExpirationConcurrencyConflict,
+                   UpdateError: Error.PaymentExpirationUpdateFailed
+                );
+
+                var saveChanges = await SaveChangesHandling(getBooking.Id, saveOptions);
+
+                if(saveChanges != Error.none)
+                {
+                    return new ExpirationModel
+                    {
+                        ErrorMessage = saveChanges
+                    };
+                }
+                var dateStartTime = DateOnly.FromDateTime(getBooking.StartTime);
+                await RemoveAvailabilityCacheAsync(getBooking.CourtId, dateStartTime, cancellationToken);
+                return new ExpirationModel
+                {
+                    Success = true,
+                    Expiration = ExpirationOutcome.ReservationReleased
+                };
+            }
+
+        }
+        return new ExpirationModel
+        {
+            Success = true,
+            Expiration = ExpirationOutcome.Processing
+        };
+    }
+
+    private async Task<ExpirationModel> HandleNoActivePaymentAsync(CancellationToken cancellationToken, int bookingId, Booking getBooking)
+    {
+            var payments = await _dbContext.PaymentModell.Where(x => x.BookingId == bookingId).ToListAsync(cancellationToken);
+
+            if(payments.Count == 0)
+            {
+                return new ExpirationModel
+                {
+                    ErrorMessage = Error.CouldNotFindPayment
+                };
+            }
+            if(payments.All(x => x.Status == PaymentStatus.Failed ||
+                x.Status == PaymentStatus.Expired ||
+                x.Status == PaymentStatus.Cancelled))
+            {
+                var findBookingSlots = await _dbContext.BookingSlots.Where(x => x.BookingId == bookingId).ToListAsync(cancellationToken);
+
+                if(findBookingSlots.Count == 0)
+                {
+                    return new ExpirationModel
+                    {
+                        ErrorMessage = Error.CouldNotFindBookingSlotsForTheBooking
+                    };
+                }
+
+                _dbContext.RemoveRange(findBookingSlots);
+                getBooking.Status = BookingStatus.Cancelled;
+
+                var saveChange = await SaveChangesHandling(bookingId, BookingSlotReleaseOption);
+
+                if(saveChange != Error.none)
+                {
+                    return new ExpirationModel
+                    {
+                        ErrorMessage = saveChange
+                    };
+                }
+                var dateStartTime = DateOnly.FromDateTime(getBooking.StartTime);
+                await RemoveAvailabilityCacheAsync(getBooking.CourtId, dateStartTime, cancellationToken);
+                return new ExpirationModel
+                {
+                    Success = true,
+                    Expiration = ExpirationOutcome.Expired
+                    
+                };
+            }
+
+            return new ExpirationModel
+            {
+                Success = false,
+                ErrorMessage = Error.PaymentStatePreventsReservationRelease
+            };
+    }
+    private async Task<ExpirationModel> HandleCompletedUnpaidSessionAsync(PaymentStatusResponse stripeExpiration, int bookingId, Booking getBooking, PaymentModell getPayment, CancellationToken cancellationToken)
+    {
+        if(stripeExpiration.PaymentIntetStatus == null)
+        {
+            return new ExpirationModel
+            {
+                ErrorMessage = Error.PaymentIntentStatusIsNull
+            };
+        }
+        if(stripeExpiration.PaymentIntetStatus == "processing")
+        {
+            return await HandleProcessingPaymentAsync(bookingId, getBooking, getPayment, cancellationToken);
+        }
+        if(stripeExpiration.PaymentIntetStatus == "requires_payment_method")
+        {
+            var failed = await HandlePaymentFailedAsync(getPayment.StripeCheckOutSessionId!);
+
+            if(failed.ErrorMessage != Error.none)
+            {
+                return new ExpirationModel
+                {
+                    ErrorMessage = failed.ErrorMessage
+                };
+            }
+            var slots = await _dbContext.BookingSlots.Where(x => x.BookingId == bookingId).ToListAsync(cancellationToken);
+            if(slots.Count == 0)
+            {
+                return new ExpirationModel
+                {
+                    ErrorMessage = Error.CouldNotFindBookingSlotsForTheBooking
+                };
+            }
+            _dbContext.RemoveRange(slots);
+
+            getBooking.Status = BookingStatus.Cancelled;
+            var saveChanges = await SaveChangesHandling(bookingId, BookingSlotReleaseOption);
+
+            if(saveChanges != Error.none)
+            {
+                return new ExpirationModel
+                {
+                    ErrorMessage = saveChanges
+                };
+            }
+            var dateStartTime = DateOnly.FromDateTime(getBooking.StartTime);
+            await RemoveAvailabilityCacheAsync(getBooking.CourtId, dateStartTime, cancellationToken);
+            return new ExpirationModel
+            {
+                Success = true,
+                Expiration = ExpirationOutcome.Expired
+            };
+        }
+        return new ExpirationModel
+        {
+            Success = false,
+            ErrorMessage = Error.UnknownStatus
+        };
+    }
+    private async Task<ExpirationModel> HandleExpiredUnpaidSessionAsync(int bookingId, CancellationToken cancellationToken, PaymentModell getPayment, Booking getBooking)
+    {
+        var getSlots = await _dbContext.BookingSlots.Where(x => x.BookingId == bookingId).ToListAsync(cancellationToken);
+
+        if(getSlots.Count == 0)
+        {
+            return new ExpirationModel
+            {
+                ErrorMessage = Error.CouldNotFindBookingSlotsForTheBooking
+            };
+        }
+        getPayment.Status = PaymentStatus.Expired;
+        getBooking.Status = BookingStatus.Cancelled;
+        _dbContext.RemoveRange(getSlots);
+        var saveOptions = new SaveOptions
+        (
+            ConcurrencyLog: "Concurrency conflict while expiring payment and releasing reservation for booking {BookingId}",
+            UpdateLog: "Failed to save payment expiration changes for booking {BookingId}",
+            ConcurrencyError: Error.PaymentExpirationConcurrencyConflict,
+            UpdateError: Error.PaymentExpirationUpdateFailed
+        );
+        var saveChanges = await SaveChangesHandling(bookingId, saveOptions);
+
+        if(saveChanges != Error.none)
+        {
+            return new ExpirationModel
+            {
+                ErrorMessage = saveChanges
+            };
+        }
+        var dateStartTime = DateOnly.FromDateTime(getBooking.StartTime);
+        await RemoveAvailabilityCacheAsync(getBooking.CourtId, dateStartTime, cancellationToken);
+        return new ExpirationModel
+        {
+            Success = true,
+            Expiration = ExpirationOutcome.Expired
+        };
+    }
+    private Error ValidateHandlePaymentExpirationBooking(Booking? booking)
+    {
+        if(booking == null)
+        {
+            return  Error.BookingNotFound;
+        }
+        if (!booking.ExpiresAtUtc.HasValue)
+        {
+            return Error.ExpirationAtUtcDoesNotHaveValue;
+        }
+        return Error.none;
+    }
+
+    private Error ValidateStartPaymentBooking(Booking? booking)
     {
         if(booking == null)
         {
@@ -457,4 +818,49 @@ public class PaymentService : IPaymentService
         };
         return Error.none;
     }
+    private async Task RemoveAvailabilityCacheAsync(int courtId, DateOnly date, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _cache.RemoveAsync(cacheKey.AvailabilityKey(courtId,date,60), cancellationToken);
+            await _cache.RemoveAsync(cacheKey.AvailabilityKey(courtId,date,90), cancellationToken);
+        }
+        catch(RedisConnectionException ex)
+        {
+            _logger.LogWarning(ex, "Redis is down");
+        }
+        catch(RedisTimeoutException ex)
+        {
+            _logger.LogWarning(ex, "Redis timedout operation taking to long");
+        }
+    }
+
+    private sealed record SaveOptions
+    (
+        string ConcurrencyLog,
+        string UpdateLog,
+        Error ConcurrencyError,
+        Error UpdateError
+    );
+
+    private async Task<Error> SaveChangesHandling(int bookindId, SaveOptions options)
+    {
+        try
+        {
+            await _dbContext.SaveChangesAsync();
+            return Error.none;
+        }
+        catch(DbUpdateConcurrencyException ex)
+        {
+            _logger.LogWarning(ex, options.ConcurrencyLog, bookindId);
+            return options.ConcurrencyError;
+        }
+        catch(DbUpdateException x)
+        {
+            _logger.LogError(x, options.UpdateLog, bookindId);
+
+            return options.UpdateError;
+        }
+    }
+
 }

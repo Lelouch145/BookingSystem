@@ -77,12 +77,6 @@ public class StripePaymentProvider : IPaymentProvider
         };
     }
 
-    public async Task ExpireCheckoutSessionAsync(string sessionId)
-    {
-        var service = new SessionService(_stripeClient);
-        await service.ExpireAsync(sessionId);
-    }
-
     public async Task<PaymentStatusResponse> GetPaymentStatusAsync(string sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
@@ -128,5 +122,96 @@ public class StripePaymentProvider : IPaymentProvider
             PaymentIntentId = session.PaymentIntentId,
             ClientReferenceId = session.ClientReferenceId
         };
+    }
+
+    public async Task<PaymentStatusResponse> ExpireCheckoutSessionAsync(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return new PaymentStatusResponse
+            {
+                ErrorMessage = Error.SessionIdIsEmpty
+            };
+        }
+
+        var service = new SessionService(_stripeClient);
+        var options = new SessionGetOptions();
+        options.AddExpand("payment_intent");
+
+        Session session;
+        try
+        {
+            session = await service.GetAsync(sessionId, options);
+        }
+        catch(StripeException ex)
+        {
+            _logger.LogError(ex, "Stripe expire checkout failed {SessionId}", sessionId);
+
+            return new PaymentStatusResponse
+            {
+                ErrorMessage = Error.StripeSessionStateUnknown
+            };
+        }
+
+            if(session == null || 
+            string.IsNullOrWhiteSpace(session.Status) ||
+            string.IsNullOrWhiteSpace(session.PaymentStatus))
+        {
+            return new PaymentStatusResponse
+            {
+                ErrorMessage = Error.StripeStatusIsNull
+            };
+        }
+        if(session.Status == "open" && session.PaymentStatus == "unpaid")
+        {
+            Session expiredSession;
+            try
+            {
+                expiredSession = await service.ExpireAsync(sessionId);
+            }
+            catch(StripeException ex)
+            {
+                _logger.LogWarning(ex, "Stripe failed when trying to expire payment");
+                return new PaymentStatusResponse
+                {
+                    ErrorMessage = Error.StripeServiceUnavailable
+                };
+            }
+            if(expiredSession == null || string.IsNullOrWhiteSpace(expiredSession.Status) ||
+                string.IsNullOrWhiteSpace(expiredSession.PaymentStatus))
+            {
+                return new PaymentStatusResponse
+                {
+                    ErrorMessage = Error.ExpiredSessionStatusIsNull
+                };
+            }
+            if(expiredSession.Status == "expired")
+            {
+                return new PaymentStatusResponse
+                {
+                    SessionId = expiredSession.Id,
+                    SessionStatus = expiredSession.Status,
+                    PaymentStatus = expiredSession.PaymentStatus,
+                    PaymentIntentId = expiredSession.PaymentIntentId,
+                    ClientReferenceId = expiredSession.ClientReferenceId
+                };
+            }
+            return new PaymentStatusResponse
+            {
+                ErrorMessage = Error.CouldNotSetPaymentStatusToExpired
+            };
+        }
+        var paymentIntentStatus = session.PaymentIntent?.Status;
+        return new PaymentStatusResponse
+        {
+            SessionId = session.Id,
+            SessionStatus = session.Status,
+            PaymentStatus = session.PaymentStatus,
+            PaymentIntentId = session.PaymentIntentId,
+            ClientReferenceId = session.ClientReferenceId,
+            PaymentIntetStatus = paymentIntentStatus,
+            ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
+        };
+
     }
 }

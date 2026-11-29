@@ -9,5 +9,6 @@ public class PaymentStatusResponse
     public string PaymentStatus {get;set;} = "";
     public string? PaymentIntentId {get;set;}
     public string? ClientReferenceId {get;set;}
+    public string? PaymentIntetStatus {get;set;}
     public Error ErrorMessage {get;set;} = Error.none;
 }

@@ -126,7 +126,7 @@ public class HandlePaymentFailedTests : IClassFixture<DatabaseFixture>, IAsyncLi
 
         var mock = new Mock<IPaymentProvider>();
         var paymentLogger = NullLogger<PaymentService>.Instance;
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory);
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
         var stripeClient = new StripeClient();
 
 
