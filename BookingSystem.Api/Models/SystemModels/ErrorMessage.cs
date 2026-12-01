@@ -84,6 +84,12 @@ public enum Error
     BookingSlotReleaseConcurrencyConflict,
     BookingSlotReleaseFailed,
     PaymentStatePreventsReservationRelease,
-    UnknownStatus
+    UnknownStatus,
+    PaymentIntentIdIsNull,
+    StripeRefundRequestFailed,
+    RefundIsNull,
+    RefundIdIsNull,
+    RefundStatusIsNull,
+    RefundPaymentIntentIdIsNull
 
 }

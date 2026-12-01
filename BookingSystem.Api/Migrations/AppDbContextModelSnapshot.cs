@@ -236,6 +236,9 @@ namespace BookingSystem.Api.Migrations
                     b.Property<string>("StripePaymentIntentId")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("StripeRefundId")
+                        .HasColumnType("nvarchar(max)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BookingId")

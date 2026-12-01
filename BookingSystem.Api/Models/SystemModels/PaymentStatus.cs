@@ -8,6 +8,7 @@ public enum PaymentStatus
     Cancelled,
     Expired,
     Refunded,
-    Processing
+    Processing,
+    RefundPending
 
 }

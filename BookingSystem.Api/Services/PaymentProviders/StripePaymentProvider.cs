@@ -213,5 +213,83 @@ public class StripePaymentProvider : IPaymentProvider
             ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
         };
 
+        
+
+    }
+
+    public async Task<StripeRefundResponse> CreateRefundAsync(string paymentIntentId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(paymentIntentId))
+        {
+            return new StripeRefundResponse
+            {
+                ErrorMessage = Error.PaymentIntentIdIsNull
+            };
+        }
+
+        var idempotencyKey = $"refund-{paymentIntentId}";
+
+        var refund = new RefundService(_stripeClient);
+        var createOptions = new RefundCreateOptions
+        {
+            PaymentIntent = paymentIntentId
+        };
+        var requestOptions = new RequestOptions
+        {
+            IdempotencyKey = idempotencyKey
+        };
+
+        Refund createRefund;
+        try
+        {
+            createRefund = await refund.CreateAsync(createOptions, requestOptions, cancellationToken);
+        }
+        catch(StripeException ex)
+        {
+            _logger.LogError(ex, "Stripe refund request failed for PaymentIntent {PaymentIntentId}", paymentIntentId);
+            return new StripeRefundResponse
+            {
+                ErrorMessage = Error.StripeRefundRequestFailed
+            };
+        }
+
+        var validate = ValidateRefund(createRefund);
+        if(validate != Error.none)
+        {
+            return new StripeRefundResponse
+            {
+                ErrorMessage = validate
+            };
+        }
+
+        return new StripeRefundResponse
+        {
+            Success = true,
+            RefundId = createRefund.Id,
+            RefundStatus = createRefund.Status,
+            PaymentIntentId = createRefund.PaymentIntentId,
+        };
+
+    }
+
+    private Error ValidateRefund(Refund? createRefund)
+    {
+        if(createRefund == null)
+        {
+            return Error.RefundIdIsNull;
+        }
+        if (string.IsNullOrWhiteSpace(createRefund.Id))
+        {
+            return Error.RefundIdIsNull;
+        }
+        if (string.IsNullOrWhiteSpace(createRefund.Status))
+        {
+            return Error.RefundStatusIsNull;
+        }
+        if (string.IsNullOrWhiteSpace(createRefund.PaymentIntentId))
+        {
+            return Error.RefundPaymentIntentIdIsNull;
+        }
+        return Error.none;
     }
 }
