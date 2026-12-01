@@ -110,6 +110,7 @@ builder.Services.AddScoped<AvailabilityService>();
 builder.Services.AddScoped<IBookingHoldService, BookingHoldService>();
 builder.Services.AddScoped<IPaymentProvider, StripePaymentProvider>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
+builder.Services.AddHostedService<ExpirationBackgroundService>();
 var jwtKey = builder.Configuration["JWT:KEY"]
     ?? throw new InvalidOperationException("JWT key is missing");
 
