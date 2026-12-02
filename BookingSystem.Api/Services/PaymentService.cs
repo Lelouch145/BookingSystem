@@ -799,6 +799,177 @@ public class PaymentService : IPaymentService
         }
         return Error.none;
     }
+    public async Task<RefundResponse> CreateRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken)
+    {
+        var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.Id == bookingId, cancellationToken);
+
+        if(getBooking == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingNotFound
+            };
+        }
+        
+        var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.BookingId == bookingId && x.Id == paymentId, cancellationToken);
+
+        if(getPayment == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.CouldNotFindPayment
+            };
+        }
+        if(getPayment.StripePaymentIntentId == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.PaymentIntentIdIsNull
+            };
+        }
+        var validRefund = getBooking.Status == BookingStatus.Cancelled &&
+            getPayment.Status == PaymentStatus.Refunded && !string.IsNullOrWhiteSpace(getPayment.StripeRefundId);
+
+        if (validRefund)
+        {
+            return new RefundResponse
+            {
+                Success = true,
+                Status = getPayment.Status
+            };
+        }
+        var validState = getBooking.Status == BookingStatus.Cancelled &&
+            getPayment.Status == PaymentStatus.RefundPending;
+
+        if (!validState)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingAndPaymentStatusIsIneligible
+            };
+        }
+        var stripeRefund = await _stripePaymentProvider.CreateRefundAsync(getPayment.StripePaymentIntentId, cancellationToken);
+
+        if(stripeRefund.ErrorMessage != Error.none)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = stripeRefund.ErrorMessage
+            };
+        }
+        if(stripeRefund.PaymentIntentId != getPayment.StripePaymentIntentId)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.StripePaymentIntentIdDosentMatchWithPaymentPaymentIntentId
+            };
+        }
+        if(string.IsNullOrWhiteSpace(getPayment.StripeRefundId))
+        {
+            getPayment.StripeRefundId = stripeRefund.RefundId;
+        }
+        else if(getPayment.StripeRefundId != stripeRefund.RefundId)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.RefundIdDoesNotMatch
+            };
+        }
+        if(stripeRefund.RefundStatus == "succeeded")
+        {
+            getPayment.Status = PaymentStatus.Refunded;
+        }
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch(DbUpdateConcurrencyException ex)
+        {
+            _logger.LogError(ex, "Database concurrency problem for {paymentId} when updating refund status", getPayment.Id);
+
+            var payment = await _dbContext.PaymentModell.AsNoTracking().FirstOrDefaultAsync(x => x.BookingId == bookingId && x.Id == paymentId, cancellationToken);
+            if(payment == null)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.CouldNotFindPayment
+                };
+            }
+            if(payment.Status == PaymentStatus.RefundPending && payment.StripeRefundId == stripeRefund.RefundId &&
+                (stripeRefund.RefundStatus == "pending" || stripeRefund.RefundStatus == "requires_action"))
+            {
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = payment.Status,
+                    ErrorMessage = Error.RefundIsPending
+                };
+            }
+            if(payment.Status == PaymentStatus.Refunded && payment.StripeRefundId == stripeRefund.RefundId)
+            {
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = payment.Status
+                };
+            }
+            return new RefundResponse
+            {
+                ErrorMessage = Error.RefundFailureConcurrencyConflict
+            };
+        }
+        catch(DbUpdateException x)
+        {
+            _logger.LogError(x, "Database update problem for {paymentId} when updating refund status", getPayment.Id);
+            return new RefundResponse
+            {
+                ErrorMessage = Error.RefundFailureUpdateConflict
+            };
+        }
+
+        if(stripeRefund.RefundStatus == "failed")
+        {
+            return new RefundResponse
+            {
+                Success = false,
+                Status = getPayment.Status,
+                ErrorMessage = Error.RefundStatusIsFailed
+            };
+        }
+        if(stripeRefund.RefundStatus == "canceled")
+        {
+            return new RefundResponse
+            {
+                Success = false,
+                Status = getPayment.Status,
+                ErrorMessage = Error.StripeRefundStatusIsCanceled
+            };
+        }
+        if(stripeRefund.RefundStatus == "pending" || stripeRefund.RefundStatus == "requires_action")
+        {
+            return new RefundResponse
+            {
+                Success = true,
+                Status = getPayment.Status,
+                ErrorMessage = Error.RefundIsPending
+            };
+        }
+        if(stripeRefund.RefundStatus == "succeeded")
+        {
+            return new RefundResponse
+            {
+                Success = true,
+                Status = getPayment.Status
+            };
+        }
+        return new RefundResponse
+        {
+            Success = false,
+            Status = getPayment.Status,
+            ErrorMessage = Error.UnhandledStripeRefundStatus
+        };
+
+    }
 
     private Error ValidateStartPaymentBooking(Booking? booking)
     {

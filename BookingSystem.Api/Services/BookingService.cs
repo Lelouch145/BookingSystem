@@ -15,6 +15,7 @@ using StackExchange.Redis;
 using BookingSystem.Api.Services.interfaces;
 using System.Net.Http.Headers;
 using BookingSystem.Api.Services.CustomExceptions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BookingSystem.Api.Services;
 

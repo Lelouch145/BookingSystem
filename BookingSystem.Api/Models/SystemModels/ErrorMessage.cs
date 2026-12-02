@@ -90,6 +90,16 @@ public enum Error
     RefundIsNull,
     RefundIdIsNull,
     RefundStatusIsNull,
-    RefundPaymentIntentIdIsNull
+    RefundPaymentIntentIdIsNull,
+    BookingAndPaymentStatusIsIneligible,
+    RefundStatusIsFailed,
+    RefundFailureConcurrencyConflict,
+    RefundFailureUpdateConflict,
+    StripePaymentIntentIdDosentMatchWithPaymentPaymentIntentId,
+    StripeRefundStatusIsCanceled,
+    RefundIsPending,
+    UnhandledStripeRefundStatus,
+    RefundIdDoesNotMatch
+
 
 }
