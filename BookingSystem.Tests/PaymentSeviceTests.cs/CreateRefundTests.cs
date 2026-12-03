@@ -209,12 +209,14 @@ public async Task CreateRefund_ConcurrencyConflict()
 
     await using var concurrencyContext = new AppDbContext(options);
 
+    var bookingMock = new Mock<IBookingService>();
     var paymentService = new PaymentService(
         concurrencyContext,
         mock.Object,
         paymentLogger,
         dbContextFactory,
-        helper.DistributedCache());
+        helper.DistributedCache(),
+        bookingMock.Object);
 
     // Act
     var result = await paymentService.CreateRefundAsync(
@@ -256,7 +258,8 @@ public async Task CreateRefund_ConcurrencyConflict()
 
         var mock = new Mock<IPaymentProvider>();
         var paymentLogger = NullLogger<PaymentService>.Instance;
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var stripeClient = new StripeClient();
 
 

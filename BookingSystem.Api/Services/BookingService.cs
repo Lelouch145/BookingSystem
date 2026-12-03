@@ -25,7 +25,7 @@ namespace BookingSystem.Api.Services;
 /// Uses Redis caching to improve response times, while SQL Server
 /// remains the source of truth for booking data.
 /// </summary>
-public class BookingService
+public class BookingService : IBookingService
 {
     private const string BookingsAll = "bookings:all";
     private const string BookingsUser = "bookings:user:";

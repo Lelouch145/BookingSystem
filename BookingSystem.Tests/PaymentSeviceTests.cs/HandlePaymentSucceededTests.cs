@@ -48,7 +48,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
         var mockFactory = new Mock<IDbContextFactory<AppDbContext>>();
         var logger = NullLogger<PaymentService>.Instance;
 
-        var paymentService = new PaymentService(dbContext, mockProvider.Object, logger, mockFactory.Object, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mockProvider.Object, logger, mockFactory.Object, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentSucceededAsync("test", 1, 2);
 
@@ -59,7 +60,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
     {
         var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
         var cache = helper.DistributedCache();
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentSucceededAsync(newUser.Id, createBooking.ClientBooking.Id, 0);
 
@@ -127,7 +129,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
             ErrorMessage = Error.StripeServiceUnavailable
         });
 
-        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentSucceededAsync(newUser.Id, createBooking.ClientBooking.Id, paymentModell.Id);
 
@@ -161,7 +164,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
             ErrorMessage = Error.none
         });
 
-        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentSucceededAsync(newUser.Id, createBooking.ClientBooking.Id, paymentModell.Id);
 
@@ -195,7 +199,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
             ErrorMessage = Error.none
         });
 
-        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentSucceededAsync(newUser.Id, createBooking.ClientBooking.Id, paymentModell.Id);
 
@@ -243,7 +248,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
                     ErrorMessage = Error.none
                 };
             });
-        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentSucceededAsync(newUser.Id, createBooking.ClientBooking.Id, paymentModell.Id);
 
@@ -286,7 +292,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
                 };
             });
         
-        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, stripeMock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentSucceededAsync(newUser.Id, createBooking.ClientBooking.Id, paymentModell.Id);
 
@@ -309,7 +316,8 @@ public class HandlePaymentSucceededTests : IClassFixture<DatabaseFixture>, IAsyn
 
         var mock = new Mock<IPaymentProvider>();
         var paymentLogger = NullLogger<PaymentService>.Instance;
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var stripeClient = new StripeClient();
 
 

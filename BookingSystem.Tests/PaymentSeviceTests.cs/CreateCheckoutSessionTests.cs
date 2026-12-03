@@ -44,7 +44,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         var newUser = helper.CreateNewUser();
         var cache = helper.DistributedCache();
         await dbContext.SaveChangesAsync();
-        var service = new PaymentService(dbContext, mock.Object, logger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var service = new PaymentService(dbContext, mock.Object, logger, dbContextFactory, cache, bookingMock.Object);
 
         var startPayment = await service.StartPaymentAsync(newUser.Id, 0);
 
@@ -111,7 +112,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
                 CheckoutUrl = "https://example.com"
             });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var firstPayment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.none, firstPayment.ErrorMessage);
 
@@ -135,7 +137,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
                 CheckoutUrl = "https//example.com"
             });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         mock.Verify(x => x.CreateCheckoutSessionAsync(
@@ -162,7 +165,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         Assert.NotNull(changeDuration);
         changeDuration.EndTime = changeDuration.EndTime.AddMinutes(30);
         await dbContext.SaveChangesAsync();
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         mock.Verify(x => x.CreateCheckoutSessionAsync(
@@ -194,7 +198,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             .Options;
         await using var interceptedContext = new AppDbContext(options);
 
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         mock.Verify(x => x.CreateCheckoutSessionAsync(
             It.IsAny<decimal>(),
@@ -217,7 +222,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             {
                 ErrorMessage = Error.StripeServiceUnavailable
             });
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.StripeServiceUnavailable, payment.ErrorMessage);
@@ -247,7 +253,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         
         await using var interceptedContext = new AppDbContext(options);
 
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.CouldNotsaveCheckoutSessionId, payment.ErrorMessage);
@@ -281,7 +288,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             It.IsAny<string>()))
         .ThrowsAsync(new StripeException("Simulated Stripe failure"));
 
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         Assert.Equal(Error.StripeSessionStateUnknown, payment.ErrorMessage);
@@ -318,7 +326,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
             .Options;
         
         await using var interceptedContext = new AppDbContext(options);
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
         var getPayment = await dbContext.PaymentModell.AsNoTracking().FirstOrDefaultAsync(x => x.BookingId == createBooking.ClientBooking.Id);
@@ -368,8 +377,9 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
         factoryMock.Setup(x => x.CreateDbContext())
             .Returns(() => new AppDbContext(recoveryOptions));
         
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, factoryMock.Object, cache);
-
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, factoryMock.Object, cache, bookingMock.Object);
+        
         var payment = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
 
         Assert.Equal(Error.CouldNotUpdatepaymentStatus, payment.ErrorMessage);
@@ -392,7 +402,8 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
 
         var mock = new Mock<IPaymentProvider>();
         var paymentLogger = NullLogger<PaymentService>.Instance;
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var stripeClient = new StripeClient();
 
 

@@ -269,7 +269,8 @@ public class BackgroundServiceTests : IClassFixture<DatabaseFixture>, IAsyncLife
 
         var mock = new Mock<IPaymentProvider>();
         var paymentLogger = NullLogger<PaymentService>.Instance;
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var stripeClient = new StripeClient();
 
 

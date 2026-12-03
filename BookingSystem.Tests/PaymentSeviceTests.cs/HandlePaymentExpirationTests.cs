@@ -85,7 +85,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.StripeSessionStateUnknown
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
 
@@ -185,7 +186,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             PaymentStatus = "unpaid"
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         var getPayments = await dbContext.PaymentModell.Where(x => x.BookingId == createBooking.ClientBooking.Id).ToListAsync();
@@ -224,7 +226,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
 
         Assert.True(test.Success);
@@ -256,7 +259,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         Assert.Equal(Error.none, test.ErrorMessage);
@@ -291,7 +295,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         var booking = await dbContext.Bookings.FirstAsync(x => x.Id == createBooking.ClientBooking.Id);
@@ -328,7 +333,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
         });
         paymentModell.StripeCheckOutSessionId = "random";
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         var slots = await dbContext.PaymentModell.Where(x => x.BookingId == createBooking.ClientBooking.Id).ToListAsync();
@@ -360,7 +366,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
 
@@ -400,7 +407,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.none
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         var payment = await dbContext.PaymentModell.FirstAsync(x => x.BookingId == createBooking.ClientBooking.Id);
@@ -434,7 +442,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
         }); 
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         var payment = await dbContext.PaymentModell.FirstAsync(x => x.BookingId == createBooking.ClientBooking.Id);
@@ -474,7 +483,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
 
         await using var interceptedContext = new AppDbContext(options);
 
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         Assert.Equal(Error.PaymentExpirationUpdateFailed, test.ErrorMessage);
@@ -509,7 +519,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
         .AddInterceptors(interceptor)
         .Options;
         await using var interceptedContext = new AppDbContext(options);
-        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(interceptedContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         Assert.Equal(Error.PaymentExpirationConcurrencyConflict, test.ErrorMessage);
@@ -539,7 +550,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
             ErrorMessage = Error.none
         });
 
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
 
         var test = await paymentService.HandlePaymentExpirationAsync(createBooking.ClientBooking.Id, CancellationToken.None);
         var payment = await dbContext.PaymentModell.FirstAsync(x => x.BookingId == createBooking.ClientBooking.Id);
@@ -567,7 +579,8 @@ public class HandlePaymentExpirationTests : IClassFixture<DatabaseFixture>, IAsy
 
         var mock = new Mock<IPaymentProvider>();
         var paymentLogger = NullLogger<PaymentService>.Instance;
-        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache);
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, mock.Object, paymentLogger, dbContextFactory, cache, bookingMock.Object);
         var stripeClient = new StripeClient();
 
 

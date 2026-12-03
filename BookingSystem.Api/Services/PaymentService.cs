@@ -27,6 +27,7 @@ public class PaymentService : IPaymentService
     private readonly ILogger<PaymentService> _logger;
     private readonly IDbContextFactory<AppDbContext> _dbContextFactory;
     private readonly IDistributedCache _cache;
+    private readonly IBookingService _bookingService;
     private static readonly SaveOptions BookingSlotReleaseOption = new
     (
         ConcurrencyLog: "Concurrency conflict while releasing booking slots for booking {BookingId}",
@@ -35,13 +36,16 @@ public class PaymentService : IPaymentService
         UpdateError: Error.BookingSlotReleaseFailed  
     );
 
-    public PaymentService(AppDbContext dbContext, IPaymentProvider stripePaymentProvider, ILogger<PaymentService> logger, IDbContextFactory<AppDbContext> dbContextFactory, IDistributedCache cache)
+    public PaymentService(AppDbContext dbContext, IPaymentProvider stripePaymentProvider, 
+    ILogger<PaymentService> logger, IDbContextFactory<AppDbContext> dbContextFactory, 
+    IDistributedCache cache, IBookingService bookingService)
     {
         _dbContext = dbContext;
         _stripePaymentProvider = stripePaymentProvider;
         _logger = logger;
         _dbContextFactory = dbContextFactory;
         _cache = cache;
+        _bookingService = bookingService;
     }
 
 
@@ -970,7 +974,98 @@ public class PaymentService : IPaymentService
         };
 
     }
+    public async Task<RefundResponse> UserRequestedRefundAsync(string userId, int bookingId, CancellationToken cancellationToken)
+    {
+        var booking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.UserId == userId 
+            && x.Id == bookingId 
+            && x.Status == BookingStatus.Confirmed, cancellationToken);
+        if(booking == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingNotFound
+            };
+        }
+        var payment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.BookingId == bookingId
+            && x.Status == PaymentStatus.Paid, cancellationToken);
+        if(payment == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.CouldNotFindPayment
+            };
+        }
+        payment.Status = PaymentStatus.RefundPending;
 
+        var cancelBooking = await _bookingService.CancelBooking(userId, bookingId
+            ,cancellationToken, isAdmin: false);
+        
+        if(cancelBooking.ErrorMessage != Error.none)
+        {
+            if(cancelBooking.ErrorMessage == Error.BookingWasModifiedByAnotherRequest)
+            {
+                _dbContext.ChangeTracker.Clear();
+
+                var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(
+                    x => x.Id == bookingId && x.UserId == userId,
+                    cancellationToken
+                );
+                if(getBooking == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.BookingNotFound
+                    };
+                }
+                var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(
+                    x => x.BookingId == bookingId && x.Id == payment.Id
+                    , cancellationToken
+                );
+                if(getPayment == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.CouldNotFindPayment
+                    };
+                }
+                var slots = await _dbContext.BookingSlots.AnyAsync(
+                    x => x.BookingId == bookingId, cancellationToken
+                );
+                if(getPayment.Status == PaymentStatus.Refunded 
+                    && !string.IsNullOrWhiteSpace(getPayment.StripeRefundId)
+                    && getBooking.Status == BookingStatus.Cancelled
+                    && !slots)
+                {
+                    return new RefundResponse
+                    {
+                        Success = true,
+                        Status = getPayment.Status
+                    };
+                }
+                if(getBooking.Status == BookingStatus.Cancelled
+                    && getPayment.Status == PaymentStatus.RefundPending
+                    && !slots)
+                {
+                    return await CreateRefundAsync(bookingId,
+                        getPayment.Id, cancellationToken);
+                }
+                return new RefundResponse
+                {
+                    ErrorMessage = cancelBooking.ErrorMessage
+                };
+
+
+            }
+            payment.Status = PaymentStatus.Paid;
+            return new RefundResponse
+            {
+                ErrorMessage = cancelBooking.ErrorMessage
+            };
+        }
+
+        return await CreateRefundAsync(bookingId, payment.Id,
+            cancellationToken);
+    }
     private Error ValidateStartPaymentBooking(Booking? booking)
     {
         if(booking == null)
