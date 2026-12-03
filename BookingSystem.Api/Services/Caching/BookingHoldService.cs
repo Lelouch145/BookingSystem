@@ -518,7 +518,7 @@ public class BookingHoldService : IBookingHoldService
             };
         }
 
-        if(!Guid.TryParse(getHoldId.ValueRedis, out var holdId))
+        if(!Guid.TryParse((string?)getHoldId.ValueRedis, out var holdId))
         {
             return new PreparedHoldResult
             {
