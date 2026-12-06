@@ -99,7 +99,16 @@ public enum Error
     StripeRefundStatusIsCanceled,
     RefundIsPending,
     UnhandledStripeRefundStatus,
-    RefundIdDoesNotMatch
+    RefundIdDoesNotMatch,
+    BookingStatusIsIneligibleForRefund,
+    PaymentStatusIsIneligibleForRefund,
+    StripePaymentStatusIsInvalidForRefund,
+    BookingSlotsExistAndCannotIssueLatePaymentRefudnAsync,
+    BookingNotFoundInDbUpdateConcurrencyException,
+    PaymentModellNotFoundInDbUpdateConcurrencyException,
+    BookingSlotsExistsInDbUpdateConcurrencyException,
+    LatePaymentRefundUpdateConcurrencyExceptionFailure,
+    LatePaymentRefundUpdateExceptionFailure
 
 
 }

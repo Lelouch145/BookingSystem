@@ -13,6 +13,7 @@ using Stripe;
 using Microsoft.Extensions.Caching.Distributed;
 using StackExchange.Redis;
 using Microsoft.Identity.Client;
+using System.Reflection.Metadata.Ecma335;
 
 namespace BookingSystem.Api.Services;
 
@@ -1065,6 +1066,183 @@ public class PaymentService : IPaymentService
 
         return await CreateRefundAsync(bookingId, payment.Id,
             cancellationToken);
+    }
+    public async Task<RefundResponse> LatePaymentRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken)
+    {
+        var booking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.Id == bookingId
+        , cancellationToken);
+
+        if(booking == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingNotFound
+            };
+        }
+
+        if(booking.Status != BookingStatus.Cancelled)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingStatusIsIneligibleForRefund
+            };
+        }
+        var payment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.BookingId == bookingId
+        && x.Id == paymentId, cancellationToken);
+
+        if(payment == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.CouldNotFindPayment
+            };
+        }
+        var getSlots = await _dbContext.BookingSlots.AnyAsync(x => x.BookingId == bookingId, cancellationToken);
+
+        if (getSlots)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingSlotsExistAndCannotIssueLatePaymentRefudnAsync
+            };
+        }
+        if(payment.Status == PaymentStatus.Refunded 
+            && !string.IsNullOrWhiteSpace(payment.StripeRefundId))
+        {
+            return new RefundResponse
+            {
+                Success = true,
+                Status = payment.Status
+            };
+        }
+        var validPayment = payment.Status == PaymentStatus.Expired ||
+            payment.Status == PaymentStatus.Processing 
+            || payment.Status == PaymentStatus.Paid
+            || payment.Status == PaymentStatus.RefundPending;
+        if (!validPayment)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.PaymentStatusIsIneligibleForRefund
+            };
+        }
+        if(payment.StripeCheckOutSessionId == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.CheckoutSessionIdIsNull
+            };
+        }
+
+        var status = await PaymentStatusAsync(payment);
+        if(status.ErrorMessage != Error.none)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = status.ErrorMessage
+            };
+        }
+        if (string.IsNullOrWhiteSpace(status.PaymentIntentId))
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.PaymentIntentIdIsNull
+            };
+        }
+        var validPaymentIntent = status.PaymentIntentId == payment.StripePaymentIntentId;
+        if (!validPaymentIntent)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.StripePaymentIntentIdDosentMatchWithPaymentPaymentIntentId
+            };
+        }
+        var validStripeStatus = status.SessionStatus == "complete"
+            && status.PaymentStatus == "paid";
+        if (!validStripeStatus)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.StripePaymentStatusIsInvalidForRefund
+            };
+        }
+        payment.Status = PaymentStatus.RefundPending;
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch(DbUpdateConcurrencyException concurrencyMessage)
+        {
+            _dbContext.ChangeTracker.Clear();
+            _logger.LogError(concurrencyMessage, "Database concurrency problem for {paymentId} and {bookingId} when updating their status", payment.Id, bookingId);
+
+            var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(
+                x => x.Id == bookingId, cancellationToken
+            );
+            if(getBooking == null)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.BookingNotFoundInDbUpdateConcurrencyException
+                };
+            }
+            var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(
+                x => x.BookingId == bookingId 
+                && x.Id == paymentId, cancellationToken
+            );
+            if(getPayment == null)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.PaymentModellNotFoundInDbUpdateConcurrencyException
+                };
+            }
+            var bookingSlots = await _dbContext.BookingSlots.AnyAsync(
+                x => x.BookingId == bookingId, cancellationToken
+            );
+            if (bookingSlots)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.BookingSlotsExistsInDbUpdateConcurrencyException
+                };
+            }
+            var alreadyRefunded = getPayment.Status == PaymentStatus.Refunded
+                && getBooking.Status == BookingStatus.Cancelled
+                && getPayment.StripePaymentIntentId == status.PaymentIntentId
+                && !string.IsNullOrWhiteSpace(getPayment.StripeRefundId);
+            if(alreadyRefunded)
+            {
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = getPayment.Status
+                };
+            }
+            if(getBooking.Status == BookingStatus.Cancelled 
+                && getPayment.Status == PaymentStatus.RefundPending
+                && getPayment.StripePaymentIntentId == status.PaymentIntentId)
+            {
+                return await CreateRefundAsync(bookingId, paymentId, cancellationToken);
+            }
+            return new RefundResponse
+            {
+                ErrorMessage = Error.LatePaymentRefundUpdateConcurrencyExceptionFailure
+            };
+        }
+        catch(DbUpdateException updateException)
+        {
+            _logger.LogError(updateException, "Database update problem for {paymentId} and {bookingId}", paymentId, bookingId);
+            
+            return new RefundResponse
+            {
+                ErrorMessage = Error.LatePaymentRefundUpdateExceptionFailure
+            };
+        }
+
+        return await CreateRefundAsync(bookingId, paymentId, cancellationToken);
+
+
     }
     private Error ValidateStartPaymentBooking(Booking? booking)
     {
