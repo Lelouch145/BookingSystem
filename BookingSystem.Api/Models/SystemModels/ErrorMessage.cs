@@ -108,7 +108,14 @@ public enum Error
     PaymentModellNotFoundInDbUpdateConcurrencyException,
     BookingSlotsExistsInDbUpdateConcurrencyException,
     LatePaymentRefundUpdateConcurrencyExceptionFailure,
-    LatePaymentRefundUpdateExceptionFailure
+    LatePaymentRefundUpdateExceptionFailure,
+    BookingSlotsExistsCannotHandleRefundWebhook,
+    HandleRefundWebhookConcurrencyFailed,
+    DbUpdateExceptionFailureForHandleRefund,
+    PaymentAmountAndRefundAmountDosentMatch,
+    PaymentRefundIdIsNull,
+    PaymentRequiresAction
+
 
 
 }

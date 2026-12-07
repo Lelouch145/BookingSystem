@@ -11,4 +11,7 @@ public interface IPaymentService
     Task<PaymentConfirmationResponse> HandleWebhookSucceededAsync(string sessionId);
     Task<PaymentConfirmationResponse> HandlePaymentFailedAsync(string sessionId);
     Task<ExpirationModel> HandlePaymentExpirationAsync(int bookingId, CancellationToken cancellationToken);
+    Task<RefundResponse> CreateRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken);
+    Task<RefundResponse> UserRequestedRefundAsync(string userId, int bookingId, CancellationToken cancellationToken);
+    Task<RefundResponse> LatePaymentRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken);
 }

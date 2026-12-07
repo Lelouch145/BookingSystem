@@ -1244,6 +1244,436 @@ public class PaymentService : IPaymentService
 
 
     }
+    public async Task<RefundResponse> HandleRefundWebhookAsync(Refund refund, CancellationToken cancellationToken)
+    {
+        if(string.IsNullOrWhiteSpace(refund.Id))
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.RefundIdIsNull
+            };
+        }
+        if (string.IsNullOrWhiteSpace(refund.PaymentIntentId))
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.PaymentIntentIdIsNull
+            };
+        }
+        var payment = await _dbContext.PaymentModell.FirstOrDefaultAsync
+        (
+            x => x.StripePaymentIntentId == refund.PaymentIntentId
+            , cancellationToken
+        );
+
+        if(payment == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.CouldNotFindPayment
+            };
+        }
+        var booking = await _dbContext.Bookings.FirstOrDefaultAsync
+        (
+            x => x.Id == payment.BookingId, cancellationToken
+        );
+        if(booking == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingNotFound
+            };
+        }
+        if(booking.Status != BookingStatus.Cancelled)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingStatusIsIneligibleForRefund
+            };
+        }
+        var validPaymetnState = payment.Status == PaymentStatus.Refunded
+            || payment.Status == PaymentStatus.RefundPending;
+        if (!validPaymetnState)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.PaymentStatusIsIneligibleForRefund
+            };
+        }
+        if ((payment.Amount * 100m) != refund.Amount)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.PaymentAmountAndRefundAmountDosentMatch
+            };
+        }
+        if (!string.IsNullOrWhiteSpace(payment.StripeRefundId))
+        {
+            if(refund.Id != payment.StripeRefundId)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.RefundIdDoesNotMatch
+                };
+            }
+        }
+        var slots = await _dbContext.BookingSlots.AnyAsync(
+            x => x.BookingId == booking.Id, cancellationToken
+            );
+        if (slots)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingSlotsExistsCannotHandleRefundWebhook
+            };
+        }
+
+
+        if(refund.Status == "succeeded")
+        {
+            return await HandleRefundWebhookSucceeded(refund, payment, cancellationToken);
+        }
+        if(refund.Status == "pending"
+            || refund.Status == "requires_action")
+        {
+            return await HandleRefundWebhookPendingOrRequires_Action(payment, refund, cancellationToken);
+        }
+        if(refund.Status == "failed"
+            || refund.Status == "canceled")
+        {
+            return await HandleRefundWebhookForFailedReturnStatusAndCaneled(payment, refund, cancellationToken);
+        }
+        return new RefundResponse
+        {
+            Success = false,
+            Status = payment.Status,
+            ErrorMessage = Error.UnhandledStripeRefundStatus
+        };
+    }
+    private async Task<RefundResponse> HandleRefundWebhookSucceeded(Refund refund, PaymentModell payment, CancellationToken cancellationToken)
+    {
+        if(payment.Status == PaymentStatus.Refunded
+                && payment.StripeRefundId == refund.Id)
+            {
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = payment.Status
+                };
+            }
+            payment.Status = PaymentStatus.Refunded;
+            payment.StripeRefundId = refund.Id;
+
+            try
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch(DbUpdateConcurrencyException concurrencyException)
+            {
+                _dbContext.ChangeTracker.Clear();
+                _logger.LogError(concurrencyException, "concurrencyException in HandleRefundWebhookAsync for {paymentId}", payment.Id);
+
+                var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(
+                    x => x.StripePaymentIntentId == refund.PaymentIntentId
+                    , cancellationToken
+                );
+                if(getPayment == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.CouldNotFindPayment
+                    };
+                }
+                var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(
+                    x => x.Id == getPayment.BookingId,  cancellationToken
+                );
+                if(getBooking == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.BookingNotFound
+                    };
+                }
+                var getSlots = await _dbContext.BookingSlots.AnyAsync(
+                    x => x.BookingId == getBooking.Id, cancellationToken
+                );
+                if (getSlots)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.BookingSlotsExistsCannotHandleRefundWebhook
+                    };
+                }
+                if(getPayment.Status == PaymentStatus.Refunded
+                    && getBooking.Status == BookingStatus.Cancelled
+                    && getPayment.StripeRefundId == refund.Id)
+                {
+                    return new RefundResponse
+                    {
+                        Success = true,
+                        Status = getPayment.Status
+                    };
+                }
+                return new RefundResponse
+                {
+                    Status = getPayment.Status,
+                    ErrorMessage = Error.HandleRefundWebhookConcurrencyFailed
+                };
+            }
+            catch(DbUpdateException updateException)
+            {
+                _logger.LogError(updateException, "UpdateException in HandleRefundWebhook for {paymentId}", payment.Id);
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.DbUpdateExceptionFailureForHandleRefund
+                };
+            }
+            return new RefundResponse
+            {
+                Success = true,
+                Status = payment.Status
+            };
+    }
+    private async Task<RefundResponse> HandleRefundWebhookPendingOrRequires_Action(PaymentModell payment, Refund refund, CancellationToken cancellationToken)
+    {
+            if(payment.Status == PaymentStatus.Refunded
+                && payment.StripeRefundId == refund.Id)
+            {
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = payment.Status
+                };
+            }
+            if (string.IsNullOrWhiteSpace(payment.StripeRefundId))
+            {
+                payment.StripeRefundId = refund.Id;
+                try
+                {
+                    await _dbContext.SaveChangesAsync(cancellationToken);
+                }
+                catch(DbUpdateConcurrencyException concurrency)
+                {
+                    _dbContext.ChangeTracker.Clear();
+                    _logger.LogError(concurrency, "Database problem while adding StripeRefundId to payment {paymentId}", payment.Id);
+
+                    var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(
+                        x => x.StripePaymentIntentId == refund.PaymentIntentId
+                        , cancellationToken
+                    );
+                    if(getPayment == null)
+                    {
+                        return new RefundResponse
+                        {
+                            ErrorMessage = Error.CouldNotFindPayment
+                        };
+                    }
+                    if (string.IsNullOrWhiteSpace(getPayment.StripeRefundId))
+                    {
+                        return new RefundResponse
+                        {
+                            ErrorMessage = Error.HandleRefundWebhookConcurrencyFailed
+                        };
+                    }
+                    if(getPayment.StripeRefundId == refund.Id)
+                    {
+                        if(getPayment.Status == PaymentStatus.Refunded)
+                        {
+                            return new RefundResponse
+                            {
+                                Success = true,
+                                Status = getPayment.Status,
+                            };
+                        }
+                        if(refund.Status == "pending"
+                            && getPayment.Status == PaymentStatus.RefundPending)
+                        {
+                            return new RefundResponse
+                            {
+                                Success = true,
+                                Status = getPayment.Status,
+                                ErrorMessage = Error.RefundIsPending
+                            };
+                        }
+                        if(getPayment.Status == PaymentStatus.RefundPending
+                            && refund.Status == "requires_action")
+                        {
+                            _logger.LogInformation("Stripe status is 'requires_action' and need to take futher action for payment. {paymentId}", payment.Id);
+                            return new RefundResponse
+                            {
+                                Success = true,
+                                Status = getPayment.Status,
+                                ErrorMessage = Error.PaymentRequiresAction
+                            };
+                        }
+                        return new RefundResponse
+                        {
+                            Success = false,
+                            ErrorMessage = Error.HandleRefundWebhookConcurrencyFailed
+                        };
+
+                    }
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.RefundIdDoesNotMatch
+                    };
+
+                }
+                catch(DbUpdateException update)
+                {
+                    _logger.LogError(update, "Update exception when adding refundId to payment for {paymentId}", payment.Id);
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.DbUpdateExceptionFailureForHandleRefund
+                    };
+                }
+                if(payment.Status == PaymentStatus.Refunded)
+                {
+                    return new RefundResponse
+                    {
+                        Success = true,
+                        Status = payment.Status,
+                    };
+                }
+            }
+            if(refund.Status == "requires_action")
+            {
+                _logger.LogInformation("Stripe status is 'requires_action' and need to take futher action for payment. {paymentId}", payment.Id);
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = payment.Status,
+                    ErrorMessage = Error.PaymentRequiresAction
+                };
+
+            }
+            return new RefundResponse
+            {
+                Success = true,
+                Status = payment.Status,
+                ErrorMessage = Error.RefundIsPending
+            };
+    }
+    private async Task<RefundResponse> HandleRefundWebhookForFailedReturnStatusAndCaneled(PaymentModell payment, Refund refund, CancellationToken cancellationToken)
+    {
+            if(payment.Status == PaymentStatus.Refunded
+                && payment.StripeRefundId == refund.Id)
+            {
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = payment.Status
+                };
+            }
+            if (string.IsNullOrWhiteSpace(payment.StripeRefundId))
+            {
+                payment.StripeRefundId = refund.Id;
+
+                try
+                {
+                    await _dbContext.SaveChangesAsync(cancellationToken);
+                }
+                catch(DbUpdateConcurrencyException concurrency)
+                {
+                    _dbContext.ChangeTracker.Clear();
+                    _logger.LogError(concurrency, "Database Concurrency conflict while handling refund webhook refund status faield for payment {paymentId}", payment.Id);
+
+
+                    var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(
+                        x => x.StripePaymentIntentId == refund.PaymentIntentId
+                        , cancellationToken
+                    );
+                    if(getPayment == null)
+                    {
+                        return new RefundResponse
+                        {
+                            ErrorMessage = Error.CouldNotFindPayment
+                        };
+                    }
+                    if(getPayment.Status == PaymentStatus.Refunded
+                        && getPayment.StripeRefundId == refund.Id)
+                    {
+                       return new RefundResponse
+                       {
+                           Success = true,
+                           Status = getPayment.Status
+                       };
+                    }
+                    if(getPayment.Status == PaymentStatus.RefundPending
+                        && getPayment.StripeRefundId == refund.Id
+                        && refund.Status == "failed")
+                    {
+                        _logger.LogWarning(
+                            "Stripe refund {refundId} failed for payment {paymentId}. Failure reason: {failureReason}",
+                            refund.Id, getPayment.Id, refund.FailureReason);
+                        return new RefundResponse
+                        {
+                            Success = false,
+                            Status = getPayment.Status,
+                            ErrorMessage = Error.RefundStatusIsFailed
+                        };
+                    }
+                        if(getPayment.Status == PaymentStatus.RefundPending
+                        && getPayment.StripeRefundId == refund.Id
+                        && refund.Status == "canceled")
+                        {
+                            _logger.LogWarning(
+                                "Stripe refund {refundId} was canceled for payment {paymentId}.",
+                                refund.Id, getPayment.Id);
+                            return new RefundResponse
+                            {
+                                Success = false,
+                                Status = getPayment.Status,
+                                ErrorMessage = Error.StripeRefundStatusIsCanceled
+                            };
+                            
+                        }
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.HandleRefundWebhookConcurrencyFailed
+                    };
+                }
+                catch(DbUpdateException update)
+                {
+                    _logger.LogError(update, "Database update conflict while handling refund webhook refund status faield for payment {paymentId}", payment.Id);
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.DbUpdateExceptionFailureForHandleRefund
+                    };
+                }
+            }
+            if(payment.StripeRefundId == refund.Id
+                && payment.Status == PaymentStatus.Refunded)
+            {
+                return new RefundResponse
+                {
+                    Success = true,
+                    Status = payment.Status
+                };
+            }
+            if(refund.Status == "failed")
+        {
+            _logger.LogWarning(
+                "Stripe refund {refundId} failed for payment {paymentId}. Failure reason: {failureReason}",
+                refund.Id, payment.Id, refund.FailureReason);
+            return new RefundResponse
+            {
+                Success = false,
+                Status = payment.Status,
+                ErrorMessage = Error.RefundStatusIsFailed
+            };
+        }
+        _logger.LogWarning(
+            "Stripe refund {refundId} was canceled for payment {paymentId}.",
+            refund.Id, payment.Id);
+        
+        return new RefundResponse
+        {
+            Success = false,
+            Status = payment.Status,
+            ErrorMessage = Error.StripeRefundStatusIsCanceled
+        };
+    }
     private Error ValidateStartPaymentBooking(Booking? booking)
     {
         if(booking == null)
