@@ -352,9 +352,9 @@ public class PaymentService : IPaymentService
         };
     }
 
-    public async Task<PaymentConfirmationResponse> HandleWebhookSucceededAsync(string sessionId)
+    public async Task<PaymentConfirmationResponse> HandleWebhookSucceededAsync(string sessionId, CancellationToken cancellationToken)
     {
-        var findPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.StripeCheckOutSessionId  == sessionId);
+        var findPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.StripeCheckOutSessionId  == sessionId, cancellationToken);
 
         if(findPayment == null)
         {
@@ -364,13 +364,22 @@ public class PaymentService : IPaymentService
             };
         }
 
-        var findBooking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.Id == findPayment.BookingId);
+        var findBooking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.Id == findPayment.BookingId, cancellationToken);
 
         if(findBooking == null)
         {
             return new PaymentConfirmationResponse
             {
                 ErrorMessage = Error.BookingNotFound
+            };
+        }
+        if(findBooking.Status == BookingStatus.Cancelled)
+        {
+            var latePaymentRefund = await LatePaymentRefundAsync(findBooking.Id, findPayment.Id, cancellationToken);
+            return new PaymentConfirmationResponse
+            {
+                Success = latePaymentRefund.Success,
+                ErrorMessage = latePaymentRefund.ErrorMessage
             };
         }
 

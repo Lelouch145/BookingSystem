@@ -318,8 +318,10 @@ app.MapPost("/api/payments/webhook", async (ILogger<Program> logger, HttpContext
                     && (verify.Type == EventTypes.CheckoutSessionCompleted
                     || verify.Type == EventTypes.CheckoutSessionAsyncPaymentSucceeded))
                 {
-                    var handlePaymentSuccceded = await paymentService.HandleWebhookSucceededAsync(session.Id);
-                    if(handlePaymentSuccceded.ErrorMessage != Error.none)
+                    var handlePaymentSuccceded = await paymentService.HandleWebhookSucceededAsync(session.Id, cancellationToken);
+                    if(handlePaymentSuccceded.ErrorMessage != Error.none
+                        && handlePaymentSuccceded.ErrorMessage != Error.RefundIsPending
+                        && handlePaymentSuccceded.ErrorMessage != Error.PaymentRequiresAction)
                     {
                         return ErrorMessageHandler.MapError(handlePaymentSuccceded.ErrorMessage);
                     }
@@ -351,7 +353,7 @@ app.MapPost("/api/payments/webhook", async (ILogger<Program> logger, HttpContext
                     "Unexpected session state for Stripe event {EventType}. SessionId: {SessionId}, SessionStatus: {SessionStatus}, PaymentStatus: {PaymentStatus}",
                     verify.Type, session.Id, session.Status, session.PaymentStatus);
                 return Results.Problem();
-                
+            
         }
         else 
         {
