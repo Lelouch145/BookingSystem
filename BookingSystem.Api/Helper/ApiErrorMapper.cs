@@ -8,6 +8,10 @@ public class ErrorMessageHandler
     {
         return error switch
         {
+            // 202 Accepted
+            Error.RefundIsPending or
+            Error.PaymentRequiresAction
+                => Results.Json(error, statusCode: 202),
             // 400 Bad Request
             Error.InvalidCourtName or
             Error.InvalidCourtSearchName or
@@ -16,8 +20,10 @@ public class ErrorMessageHandler
             Error.BookingCannotBeInThePast or
             Error.InvalidDuration or
             Error.CannotCancelBooking24HoursBeforeTheBooking or
-            Error.CannotRescheduleBooking24HoursBeforeTheBooking
+            Error.CannotRescheduleBooking24HoursBeforeTheBooking or
+            Error.SessionIdIsEmpty
                 => Results.BadRequest(error),
+
 
             // 401 Unauthorized – Ogiltiga inloggningsuppgifter
             Error.InvalidCredentials
@@ -33,7 +39,10 @@ public class ErrorMessageHandler
             Error.CouldNotFindTheCourtInDataBase or
             Error.BookingNotFound or
             Error.CouldNotFins or
-            Error.CouldNotFindPayment
+            Error.CouldNotFindPayment or
+            Error.BookingHoldNotFound or
+            Error.BookingNotFoundInDbUpdateConcurrencyException or
+            Error.PaymentModellNotFoundInDbUpdateConcurrencyException
                 => Results.NotFound(error),
 
             // 409 Conflict – Konflikt med befintligt tillstånd
@@ -59,7 +68,31 @@ public class ErrorMessageHandler
             Error.PaymentIsNotPayedYet or
             Error.PaymentConfirmationConcurrencyConflict or
             Error.PaymentFailureConcurrencyConflict or
-            Error.PaymentSuccessConcurrencyConflict
+            Error.PaymentSuccessConcurrencyConflict or
+            Error.HoldFinalizationInProgress or
+            Error.FinalizationLockMismatch or
+            Error.DuplicateHoldId or
+            Error.BookingStatusIsNotPendingPayment or
+            Error.TimeExpiredForPendingPayment or
+            Error.AnotherPaymentIsAlreadyProccessing or
+            Error.ExpirationLimitIsStillActive or
+            Error.PaymentExpirationNotChangedWaitingFurtherValidation or
+            Error.PaymentExpirationConcurrencyConflict or
+            Error.PaymentProcessingConcurrencyConflict or
+            Error.BookingSlotReleaseConcurrencyConflict or
+            Error.PaymentStatePreventsReservationRelease or
+            Error.BookingAndPaymentStatusIsIneligible or
+            Error.RefundFailureConcurrencyConflict or
+            Error.RefundStatusIsFailed or
+            Error.StripeRefundStatusIsCanceled or
+            Error.BookingStatusIsIneligibleForRefund or
+            Error.PaymentStatusIsIneligibleForRefund or
+            Error.StripePaymentStatusIsInvalidForRefund or
+            Error.BookingSlotsExistAndCannotIssueLatePaymentRefudnAsync or
+            Error.BookingSlotsExistsInDbUpdateConcurrencyException or
+            Error.LatePaymentRefundUpdateConcurrencyExceptionFailure or
+            Error.BookingSlotsExistsCannotHandleRefundWebhook or
+            Error.HandleRefundWebhookConcurrencyFailed
                 => Results.Conflict(error),
 
             // 503 Service Unavailable

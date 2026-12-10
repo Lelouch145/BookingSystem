@@ -71,7 +71,6 @@ public enum Error
     CouldNotSetPaymentStatusToExpired,
     PaymentExpirationNotChangedWaitingFurtherValidation,
     ExpiredSessionStatusIsNull,
-    PaymentIsAlreadyExpired,
     ExpirationLimitIsStillActive,
     ExpirationAtUtcDoesNotHaveValue,
     CouldNotFindBookingSlotsForTheBooking,
@@ -79,7 +78,6 @@ public enum Error
     PaymentExpirationConcurrencyConflict,
     PaymentProcessingConcurrencyConflict,
     PaymentProcessingUpdateFailed,
-    PaymentStatusAlreadyFailed,
     PaymentIntentStatusIsNull,
     BookingSlotReleaseConcurrencyConflict,
     BookingSlotReleaseFailed,
@@ -87,7 +85,6 @@ public enum Error
     UnknownStatus,
     PaymentIntentIdIsNull,
     StripeRefundRequestFailed,
-    RefundIsNull,
     RefundIdIsNull,
     RefundStatusIsNull,
     RefundPaymentIntentIdIsNull,
@@ -113,7 +110,6 @@ public enum Error
     HandleRefundWebhookConcurrencyFailed,
     DbUpdateExceptionFailureForHandleRefund,
     PaymentAmountAndRefundAmountDosentMatch,
-    PaymentRefundIdIsNull,
     PaymentRequiresAction
 
 

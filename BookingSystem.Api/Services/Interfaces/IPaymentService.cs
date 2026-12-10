@@ -1,6 +1,7 @@
 using BookingSystem.Api.Models.ResponseModel;
 using BookingSystem.Api.Models.StripeModels;
 using BookingSystem.Api.Models.SystemModels;
+using Stripe;
 
 namespace BookingSystem.Api.Services.interfaces;
 
@@ -14,4 +15,5 @@ public interface IPaymentService
     Task<RefundResponse> CreateRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken);
     Task<RefundResponse> UserRequestedRefundAsync(string userId, int bookingId, CancellationToken cancellationToken);
     Task<RefundResponse> LatePaymentRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken);
+    Task<RefundResponse> HandleRefundWebhookAsync(Refund refund, CancellationToken cancellationToken);
 }

@@ -102,7 +102,7 @@ builder.Services.AddScoped<RegisterService>();
 builder.Services.AddScoped<LoginService>();
 builder.Services.AddScoped<JWTService>();
 builder.Services.AddScoped<SeedService>();
-builder.Services.AddScoped<BookingService>();
+builder.Services.AddScoped<IBookingService ,BookingService>();
 builder.Services.AddScoped<BookingCompletionService>();
 builder.Services.AddHostedService<BookingCompletionBackgroundService>();
 builder.Services.AddScoped<BookingTimeService>();
@@ -221,7 +221,7 @@ app.MapPost("/api/startPayment", async (IPaymentService service, ClaimsPrincipal
     }
     return Results.Ok(startPayment);
 }).RequireAuthorization();
-app.MapPost("/api/confirmHold", async (BookingService bookingService, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+app.MapPost("/api/confirmHold", async (IBookingService bookingService, ClaimsPrincipal user, CancellationToken cancellationToken) =>
 {
     var userIdClaim = user.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier);
 
@@ -260,8 +260,25 @@ app.MapPost("/api/releaseHold", async (IBookingHoldService holdService, ClaimsPr
     return Results.Ok(release);
     
 }).RequireAuthorization();
+app.MapPost("/api/refundPayment", async (IPaymentService service, ClaimsPrincipal user, int bookingId, CancellationToken cancellationToken) =>
+{
+    var userIdClaim = user.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier);
 
-app.MapPost("/api/payments/webhook", async (ILogger<Program> logger, HttpContext context, IConfiguration config, IPaymentService paymentService) =>
+    if(userIdClaim == null)
+    {
+        return Results.Unauthorized();
+    }
+    string userId = userIdClaim.Value;
+    var refund = await service.UserRequestedRefundAsync(userId, bookingId, cancellationToken);
+
+    if(refund.ErrorMessage != Error.none)
+    {
+        return ErrorMessageHandler.MapError(refund.ErrorMessage);
+    }
+    return Results.Ok(refund);
+}).RequireAuthorization();
+
+app.MapPost("/api/payments/webhook", async (ILogger<Program> logger, HttpContext context, IConfiguration config, IPaymentService paymentService, CancellationToken cancellationToken) =>
 {
     var body = context.Request.Body;
 
@@ -290,49 +307,28 @@ app.MapPost("/api/payments/webhook", async (ILogger<Program> logger, HttpContext
         return Results.BadRequest();
     }
 
-    if(verify.Data.Object is Stripe.Checkout.Session session)
+    switch(verify.Type)
     {
-        switch (verify.Type)
+        case EventTypes.CheckoutSessionCompleted:
+        case EventTypes.CheckoutSessionAsyncPaymentSucceeded:
+        case EventTypes.CheckoutSessionAsyncPaymentFailed:
+        if(verify.Data.Object is Stripe.Checkout.Session session)
         {
-            case EventTypes.CheckoutSessionCompleted:
-                if(session.Status == "complete" && session.PaymentStatus == "paid")
+                if(session.Status == "complete" && session.PaymentStatus == "paid"
+                    && (verify.Type == EventTypes.CheckoutSessionCompleted
+                    || verify.Type == EventTypes.CheckoutSessionAsyncPaymentSucceeded))
                 {
                     var handlePaymentSuccceded = await paymentService.HandleWebhookSucceededAsync(session.Id);
                     if(handlePaymentSuccceded.ErrorMessage != Error.none)
                     {
                         return ErrorMessageHandler.MapError(handlePaymentSuccceded.ErrorMessage);
                     }
+                    
                     return Results.Ok(handlePaymentSuccceded);
                 }
 
-                
-                logger.LogInformation(
-                    "Unexpected Stripe status for async payment succeeded event. SessionId: {SessionId}, SessionStatus: {SessionStatus}, PaymentStatus: {PaymentStatus}",
-                    session.Id,
-                    session.Status,
-                    session.PaymentStatus
-                );
-                break;
-            case EventTypes.CheckoutSessionAsyncPaymentSucceeded:
-                if(session.Status == "complete" && session.PaymentStatus == "paid")
-                {
-                    var handlePaymentSuccceded = await paymentService.HandleWebhookSucceededAsync(session.Id);
-
-                    if(handlePaymentSuccceded.ErrorMessage != Error.none && handlePaymentSuccceded.Success != true)
-                    {
-                        return ErrorMessageHandler.MapError(handlePaymentSuccceded.ErrorMessage);
-                    }
-                    return Results.Ok(handlePaymentSuccceded);
-                }
-                logger.LogWarning(
-                    "Stripe Checkout Session {SessionId} completed but payment is not yet paid. SessionStatus: {SessionStatus}, PaymentStatus: {PaymentStatus}",
-                    session.Id,
-                    session.Status,
-                    session.PaymentStatus
-                );
-                return Results.Problem();
-            case EventTypes.CheckoutSessionAsyncPaymentFailed:
-                if(session.PaymentStatus == "unpaid")
+                if(session.PaymentStatus == "unpaid" 
+                    && verify.Type == EventTypes.CheckoutSessionAsyncPaymentFailed)
                 {
                     var handlePaymentFailed = await paymentService.HandlePaymentFailedAsync(session.Id);
 
@@ -342,32 +338,63 @@ app.MapPost("/api/payments/webhook", async (ILogger<Program> logger, HttpContext
                     }
                     return Results.Ok(handlePaymentFailed);
                 }
-                logger.LogWarning("stripe async payment failed for checkout session {SessionId}. SessionStatus: {SessionStatus}, PaymentStatus: {PaymentStatus}",
-                    session.Id, session.Status, session.PaymentStatus);
+                if (verify.Type == EventTypes.CheckoutSessionCompleted)
+                {
+                    logger.LogInformation(
+                    "Checkout session {SessionId} completed without confirmed payment. PaymentStatus: {PaymentStatus}",
+                    session.Id,
+                    session.PaymentStatus
+                    );
+                    return Results.Ok();
+                }
+                logger.LogWarning(
+                    "Unexpected session state for Stripe event {EventType}. SessionId: {SessionId}, SessionStatus: {SessionStatus}, PaymentStatus: {PaymentStatus}",
+                    verify.Type, session.Id, session.Status, session.PaymentStatus);
                 return Results.Problem();
-            
-            default:
-            
-                logger.LogInformation("Unhandled stripe event type :{EventType}", verify.Type);
-                break;
-
+                
         }
-        logger.LogInformation("Session ID: {SessionId}", session.Id);
-    }
-    else
-    {
-        if(verify.Type == EventTypes.CheckoutSessionCompleted ||
-        verify.Type == EventTypes.CheckoutSessionAsyncPaymentSucceeded ||
-        verify.Type == EventTypes.CheckoutSessionAsyncPaymentFailed)
+        else 
         {
+
             logger.LogError("Stripe event {EventType} with ID {EventId} does not contain a valid checkout session",
                 verify.Type, verify.Id);
             return Results.Problem();
         }
-        logger.LogInformation("Ignoring unhandled Stripe event type {EventType}", verify.Type);
+        case EventTypes.RefundCreated:
+        case EventTypes.RefundUpdated:
+        case EventTypes.RefundFailed:
+        if (verify.Data.Object is Refund refund)
+        {
+            var handleRefund = await paymentService.HandleRefundWebhookAsync(
+                refund, cancellationToken);
+
+            var validRefundStatus = handleRefund.ErrorMessage == Error.none
+                || handleRefund.ErrorMessage == Error.RefundIsPending
+                || handleRefund.ErrorMessage == Error.PaymentRequiresAction
+                || handleRefund.ErrorMessage == Error.RefundStatusIsFailed
+                || handleRefund.ErrorMessage == Error.StripeRefundStatusIsCanceled;
+
+            if (!validRefundStatus)
+            {
+                return ErrorMessageHandler.MapError(handleRefund.ErrorMessage);
+            }
+
+            return Results.Ok(handleRefund);
+        }
+
+        logger.LogError(
+            "Stripe event {EventType} with ID {EventId} does not contain a valid refund",
+            verify.Type, verify.Id);
+
+        return Results.Problem();
+        default:
         
+        logger.LogInformation("Unhandled stripe event type :{EventType}", verify.Type);
+        break;
+        
+
     }
-    
+
 
     logger.LogInformation("Received Stripe webhook event {EventType} with ID {EventId}", verify.Type, verify.Id);
     return Results.Ok();
@@ -465,7 +492,7 @@ app.MapPost("Login", async (LoginService services, LoginRequest request) =>
         return Results.BadRequest(result);
     }
 });
-app.MapPost("Booking{courtId}/createBooking", async (BookingService booking, int courtId, DateTime startTime, int duration, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+app.MapPost("Booking{courtId}/createBooking", async (IBookingService booking, int courtId, DateTime startTime, int duration, ClaimsPrincipal user, CancellationToken cancellationToken) =>
 {
 
     var userIdClaim = user.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier);
@@ -488,7 +515,7 @@ app.MapPost("Booking{courtId}/createBooking", async (BookingService booking, int
 
 }).RequireAuthorization();
 
-app.MapGet("Booking", async (ClaimsPrincipal user, BookingService booking, CancellationToken cancellationToken) =>
+app.MapGet("Booking", async (ClaimsPrincipal user, IBookingService booking, CancellationToken cancellationToken) =>
 {
     var isAdmin = user.IsInRole(RoleNames.Admin);
 
@@ -509,7 +536,7 @@ app.MapGet("Booking", async (ClaimsPrincipal user, BookingService booking, Cance
     return Results.Ok(resultUser);
 }).RequireAuthorization();
 
-app.MapPatch("Booking/Cancel", async (ClaimsPrincipal user, BookingService booking, int bookingId, CancellationToken cancellationToken) =>
+app.MapPatch("Booking/Cancel", async (ClaimsPrincipal user, IBookingService booking, int bookingId, CancellationToken cancellationToken) =>
 {
 
     var userIdClaim = user.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier);
@@ -530,7 +557,7 @@ app.MapPatch("Booking/Cancel", async (ClaimsPrincipal user, BookingService booki
     return Results.Ok(resultUser);
 });
 
-app.MapPatch("Booking/UpdateTime", async (ClaimsPrincipal user, BookingService booking, int bookingId, int duration, DateTime newStartTime, CancellationToken cancellationToken) =>
+app.MapPatch("Booking/UpdateTime", async (ClaimsPrincipal user, IBookingService booking, int bookingId, int duration, DateTime newStartTime, CancellationToken cancellationToken) =>
 {
     var userIdClaim = user.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier);
     if (userIdClaim == null)
