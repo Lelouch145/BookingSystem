@@ -1076,6 +1076,100 @@ public class PaymentService : IPaymentService
         return await CreateRefundAsync(bookingId, payment.Id,
             cancellationToken);
     }
+    private async Task<RefundResponse> UserRequestedRefundAsync(
+    string userId, int bookingId, CancellationToken cancellationToken,
+    bool isAdmin)
+    {
+            var booking = await _dbContext.Bookings.FirstOrDefaultAsync(x => (isAdmin || x.UserId == userId) 
+            && x.Id == bookingId 
+            && x.Status == BookingStatus.Confirmed, cancellationToken);
+        if(booking == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingNotFound
+            };
+        }
+        var payment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.BookingId == bookingId
+            && x.Status == PaymentStatus.Paid, cancellationToken);
+        if(payment == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.CouldNotFindPayment
+            };
+        }
+        payment.Status = PaymentStatus.RefundPending;
+
+        var cancelBooking = await _bookingService.CancelBooking(userId, bookingId
+            ,cancellationToken, isAdmin);
+        
+        if(cancelBooking.ErrorMessage != Error.none)
+        {
+            if(cancelBooking.ErrorMessage == Error.BookingWasModifiedByAnotherRequest)
+            {
+                _dbContext.ChangeTracker.Clear();
+
+                var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(
+                    x => x.Id == bookingId && (isAdmin || x.UserId == userId),
+                    cancellationToken
+                );
+                if(getBooking == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.BookingNotFound
+                    };
+                }
+                var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(
+                    x => x.BookingId == bookingId && x.Id == payment.Id
+                    , cancellationToken
+                );
+                if(getPayment == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.CouldNotFindPayment
+                    };
+                }
+                var slots = await _dbContext.BookingSlots.AnyAsync(
+                    x => x.BookingId == bookingId, cancellationToken
+                );
+                if(getPayment.Status == PaymentStatus.Refunded 
+                    && !string.IsNullOrWhiteSpace(getPayment.StripeRefundId)
+                    && getBooking.Status == BookingStatus.Cancelled
+                    && !slots)
+                {
+                    return new RefundResponse
+                    {
+                        Success = true,
+                        Status = getPayment.Status
+                    };
+                }
+                if(getBooking.Status == BookingStatus.Cancelled
+                    && getPayment.Status == PaymentStatus.RefundPending
+                    && !slots)
+                {
+                    return await CreateRefundAsync(bookingId,
+                        getPayment.Id, cancellationToken);
+                }
+                return new RefundResponse
+                {
+                    ErrorMessage = cancelBooking.ErrorMessage
+                };
+
+
+            }
+            payment.Status = PaymentStatus.Paid;
+            return new RefundResponse
+            {
+                ErrorMessage = cancelBooking.ErrorMessage
+            };
+        }
+
+        return await CreateRefundAsync(bookingId, payment.Id,
+            cancellationToken);
+    }
     public async Task<RefundResponse> LatePaymentRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken)
     {
         var booking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.Id == bookingId
@@ -1682,6 +1776,330 @@ public class PaymentService : IPaymentService
             Status = payment.Status,
             ErrorMessage = Error.StripeRefundStatusIsCanceled
         };
+    }
+    public async Task<RefundResponse> CancelBooking(int bookingId, string userId, bool isAdmin, CancellationToken cancellationToken)
+    {
+        var booking = await _dbContext.Bookings
+        .Include(x => x.Payments)
+        .FirstOrDefaultAsync(
+            x => x.Id == bookingId, cancellationToken
+        );
+        if(booking == null)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingNotFound
+            };
+        }
+        if(!isAdmin && booking.UserId != userId)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.UserDoesNotOwnBooking
+            };
+        }
+        if(booking.Status == BookingStatus.Cancelled)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingIsAlreadyCancelled
+            };
+        }
+        if(booking.Status == BookingStatus.Completed)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.BookingIsCompletedAndCannotBeCancelled
+            };
+        }
+        if(!isAdmin && DateTime.Now >= booking.StartTime.AddHours(-24))
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = Error.CannotCancelBooking24HoursBeforeTheBooking
+            };
+        }
+        var activePayment = booking.Payments.Where(
+            x => x.Status == PaymentStatus.Pending
+            || x.Status == PaymentStatus.Processing
+            || x.Status == PaymentStatus.Paid
+        ).ToList();
+
+        if (!booking.Payments.Any())
+        {
+            var cancelBooking = await _bookingService.CancelBooking(userId, bookingId, cancellationToken, isAdmin);
+
+            if(cancelBooking.ErrorMessage != Error.none)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = cancelBooking.ErrorMessage
+                };
+            }
+            return new RefundResponse
+            {
+                Success = cancelBooking.Success
+            };
+        }
+        if(activePayment.Count > 1)
+        {
+            _logger.LogError(
+                "Booking {BookingId} has {ActivePaymentCount} active payments. Cancellation aborted due to inconsistent payment state.",
+                bookingId, activePayment.Count);
+            
+            return new RefundResponse
+            {
+                ErrorMessage = Error.InvalidPaymentState
+            };
+        }
+
+        var historicPayment = booking.Payments.Where(x => !activePayment.Contains(x)).ToList();
+        
+            foreach(var paymentLoop in historicPayment)
+            {
+
+
+                switch (paymentLoop.Status)
+                {
+                    case PaymentStatus.Expired:
+                    case PaymentStatus.Failed:
+                        continue;
+
+                    case PaymentStatus.Cancelled:
+                        var paymentStatus = await PaymentStatusAsync(paymentLoop);
+                        if(paymentStatus.ErrorMessage != Error.none)
+                        {
+                            return new RefundResponse
+                            {
+                                ErrorMessage = paymentStatus.ErrorMessage
+                            };
+                        }
+                        if(paymentStatus.SessionStatus == "expired" && paymentStatus.PaymentStatus == "unpaid")
+                        {
+                            paymentLoop.Status = PaymentStatus.Expired;
+                            try
+                            {
+                                await _dbContext.SaveChangesAsync(cancellationToken);
+                            }
+                            catch (DbUpdateConcurrencyException ex)
+                            {
+                                _logger.LogWarning(ex,
+                                    "Concurrency conflict while expiring payment {PaymentId}",
+                                    paymentLoop.Id);
+
+                                return new RefundResponse
+                                {
+                                    ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
+                                };
+                            }
+                            catch (DbUpdateException ex)
+                            {
+                                _logger.LogError(ex,
+                                    "Failed to save expired status for payment {PaymentId}",
+                                    paymentLoop.Id);
+
+                                return new RefundResponse
+                                {
+                                    ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
+                                };
+                            }
+
+                            continue;
+
+                        }
+                        return new RefundResponse
+                        {
+                            ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
+                        };
+
+                    case PaymentStatus.Refunded:
+
+                        if(!string.IsNullOrWhiteSpace(paymentLoop.StripeRefundId))
+                        {
+                            continue;
+                        }
+                        return new RefundResponse
+                        {
+                            ErrorMessage = Error.InvalidPaymentState
+                        };
+                    case PaymentStatus.RefundPending:
+                        return new RefundResponse
+                        {
+                            ErrorMessage = Error.InvalidPaymentState
+                        };
+                    
+                    default:
+                        return new RefundResponse
+                        {
+                            ErrorMessage = Error.InvalidPaymentState
+                        };
+                }
+            }
+            if (!activePayment.Any())
+            {
+                var cancel_Booking = await _bookingService.CancelBooking(userId, bookingId, cancellationToken, isAdmin);
+                if(cancel_Booking.ErrorMessage != Error.none)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = cancel_Booking.ErrorMessage
+                    };
+                }
+                return new RefundResponse
+                {
+                    Success = cancel_Booking.Success,
+                }; 
+            }
+
+
+        var payment = activePayment.Single();
+
+        var stripeStatus = await PaymentStatusAsync(payment);
+
+        if(stripeStatus.ErrorMessage != Error.none)
+        {
+            return new RefundResponse
+            {
+                ErrorMessage = stripeStatus.ErrorMessage
+            };
+        }
+        if(stripeStatus.SessionStatus == "open" && stripeStatus.PaymentStatus == "unpaid")
+        {
+            var expirePaymnet = await _stripePaymentProvider.ExpireCheckoutSessionAsync(payment.StripeCheckOutSessionId!);
+            if(expirePaymnet.ErrorMessage != Error.none)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = expirePaymnet.ErrorMessage
+                };
+            }
+            if(expirePaymnet.SessionStatus != "expired" || expirePaymnet.PaymentStatus != "unpaid")
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.PaymentExpirationNotChangedWaitingFurtherValidation
+                };
+            }
+
+            return await CancelBookingWithExpiredPaymentAsync(bookingId, payment,  userId, 
+            PaymentStatus.Expired, isAdmin, cancellationToken);
+        }
+        if(stripeStatus.SessionStatus == "expired" && stripeStatus.PaymentStatus == "unpaid")
+        {
+            return await CancelBookingWithExpiredPaymentAsync(bookingId, payment, userId, 
+            PaymentStatus.Expired, isAdmin, cancellationToken);
+        }
+        if(stripeStatus.SessionStatus == "complete" && stripeStatus.PaymentStatus == "unpaid")
+        {
+            if(string.IsNullOrWhiteSpace(stripeStatus.PaymentIntentId))
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.PaymentIntentIdIsNull
+                };
+            }
+            if(!string.IsNullOrWhiteSpace(payment.StripePaymentIntentId)
+                && payment.StripePaymentIntentId != stripeStatus.PaymentIntentId)
+            {
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.StripePaymentIntentIdDosentMatchWithPaymentPaymentIntentId
+                };
+            }
+            payment.StripePaymentIntentId = stripeStatus.PaymentIntentId;
+            return await CancelBookingWithExpiredPaymentAsync(bookingId, payment, userId, 
+            PaymentStatus.Processing, isAdmin, cancellationToken);
+        }
+        if(stripeStatus.SessionStatus == "complete" && stripeStatus.PaymentStatus == "paid")
+        {
+            if(booking.Status != BookingStatus.Confirmed
+                || payment.Status != PaymentStatus.Paid)
+            {
+                var handlePayment = await HandlePaymentSucceededAsync(booking.UserId, bookingId, payment.Id);
+
+                if(handlePayment.ErrorMessage != Error.none)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = handlePayment.ErrorMessage
+                    };
+                }
+            }
+
+            return await UserRequestedRefundAsync(userId, bookingId, cancellationToken, isAdmin);
+        }
+        return new RefundResponse
+        {
+            ErrorMessage = Error.UnknownStatus
+        };
+
+    }
+    private async Task<RefundResponse> CancelBookingWithExpiredPaymentAsync(int bookingId, PaymentModell payment, string userId,
+    PaymentStatus targetStatus, bool isAdmin, CancellationToken cancellationToken)
+    {
+            payment.Status = targetStatus;
+            var cancelBooking = await _bookingService.CancelBooking(userId, bookingId, cancellationToken, isAdmin);
+
+            if(cancelBooking.ErrorMessage != Error.none)
+            {
+                if(cancelBooking.ErrorMessage != Error.BookingWasModifiedByAnotherRequest)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = cancelBooking.ErrorMessage
+                    };
+                }
+                _dbContext.ChangeTracker.Clear();
+                var getBooking = await _dbContext.Bookings.FirstOrDefaultAsync(x => x.Id == bookingId, cancellationToken);
+                
+                if(getBooking == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.BookingNotFound
+                    };
+                }
+                var getPayment = await _dbContext.PaymentModell.FirstOrDefaultAsync(x => x.BookingId == bookingId
+                    && x.Id == payment.Id, cancellationToken);
+                if(getPayment == null)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.CouldNotFindPayment
+                    };
+                }
+                var slots = await _dbContext.BookingSlots.AnyAsync(x => x.BookingId == bookingId, cancellationToken);
+                if (slots)
+                {
+                    return new RefundResponse
+                    {
+                        ErrorMessage = Error.BookingSlotsExistsInDbUpdateConcurrencyException
+                    };
+                }
+                if(getBooking.Status == BookingStatus.Cancelled
+                    && getPayment.Status == targetStatus)
+                {
+                    return new RefundResponse
+                    {
+                        Success = true,
+                        Status = getPayment.Status
+                    };
+                }
+                _logger.LogWarning(
+                    "Booking cancellation concurrency conflict for BookingId: {BookingId}, PaymentId: {PaymentId}. Expected cancellation state could not be verified.",
+                    bookingId, payment.Id);
+
+                return new RefundResponse
+                {
+                    ErrorMessage = Error.BookingWasModifiedByAnotherRequest
+                };
+            }
+
+            return new RefundResponse
+            {
+                Success = true,
+                Status = payment.Status
+            };
     }
     private Error ValidateStartPaymentBooking(Booking? booking)
     {

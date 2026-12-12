@@ -260,23 +260,6 @@ app.MapPost("/api/releaseHold", async (IBookingHoldService holdService, ClaimsPr
     return Results.Ok(release);
     
 }).RequireAuthorization();
-app.MapPost("/api/refundPayment", async (IPaymentService service, ClaimsPrincipal user, int bookingId, CancellationToken cancellationToken) =>
-{
-    var userIdClaim = user.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier);
-
-    if(userIdClaim == null)
-    {
-        return Results.Unauthorized();
-    }
-    string userId = userIdClaim.Value;
-    var refund = await service.UserRequestedRefundAsync(userId, bookingId, cancellationToken);
-
-    if(refund.ErrorMessage != Error.none)
-    {
-        return ErrorMessageHandler.MapError(refund.ErrorMessage);
-    }
-    return Results.Ok(refund);
-}).RequireAuthorization();
 
 app.MapPost("/api/payments/webhook", async (ILogger<Program> logger, HttpContext context, IConfiguration config, IPaymentService paymentService, CancellationToken cancellationToken) =>
 {
@@ -538,7 +521,7 @@ app.MapGet("Booking", async (ClaimsPrincipal user, IBookingService booking, Canc
     return Results.Ok(resultUser);
 }).RequireAuthorization();
 
-app.MapPatch("Booking/Cancel", async (ClaimsPrincipal user, IBookingService booking, int bookingId, CancellationToken cancellationToken) =>
+app.MapPatch("Booking/Cancel", async (ClaimsPrincipal user, IPaymentService paymentService, int bookingId, CancellationToken cancellationToken) =>
 {
 
     var userIdClaim = user.Claims.FirstOrDefault(x => x.Type == ClaimTypes.NameIdentifier);
@@ -550,14 +533,14 @@ app.MapPatch("Booking/Cancel", async (ClaimsPrincipal user, IBookingService book
     var userId = userIdClaim.Value;
     var isAdmin = user.IsInRole(RoleNames.Admin);
 
-    var resultUser = await booking.CancelBooking(userId, bookingId, cancellationToken, isAdmin);
+    var resultUser = await paymentService.CancelBooking(bookingId, userId, isAdmin, cancellationToken);
 
     if(resultUser.ErrorMessage != Error.none)
     {
         return ErrorMessageHandler.MapError(resultUser.ErrorMessage);
     }
     return Results.Ok(resultUser);
-});
+}).RequireAuthorization();
 
 app.MapPatch("Booking/UpdateTime", async (ClaimsPrincipal user, IBookingService booking, int bookingId, int duration, DateTime newStartTime, CancellationToken cancellationToken) =>
 {

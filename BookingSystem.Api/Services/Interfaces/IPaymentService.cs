@@ -16,4 +16,5 @@ public interface IPaymentService
     Task<RefundResponse> UserRequestedRefundAsync(string userId, int bookingId, CancellationToken cancellationToken);
     Task<RefundResponse> LatePaymentRefundAsync(int bookingId, int paymentId, CancellationToken cancellationToken);
     Task<RefundResponse> HandleRefundWebhookAsync(Refund refund, CancellationToken cancellationToken);
+    Task<RefundResponse> CancelBooking(int bookingId, string userId, bool isAdmin, CancellationToken cancellationToken);
 }
