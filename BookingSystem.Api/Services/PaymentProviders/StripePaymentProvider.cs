@@ -271,6 +271,108 @@ public class StripePaymentProvider : IPaymentProvider
         };
 
     }
+    public async Task<CheckoutSessionLookupResponse> FindCheckoutSessionByPaymentIdAsync(string clientReferenceId,
+        DateTime createdAtUtc, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(clientReferenceId))
+        {
+            return new CheckoutSessionLookupResponse
+            {
+                ErrorMessage = Error.ClientReferenceIdIsEmpty
+            };
+        }
+        if(createdAtUtc == default || createdAtUtc > DateTime.UtcNow)
+        {
+            return new CheckoutSessionLookupResponse
+            {
+                ErrorMessage = Error.InvalidCreatedAtUtc
+            };
+        }
+
+        var service = new SessionService(_stripeClient);
+
+       
+
+        var options = new SessionListOptions
+        {
+            Created = new DateRangeOptions
+            {
+                GreaterThanOrEqual = createdAtUtc
+            },
+            Limit = 100
+            
+            
+        };
+
+        var matchingSessions = new List<PaymentStatusResponse>();
+        try
+        {
+            await foreach (var session in service.ListAutoPagingAsync(
+                options, cancellationToken: cancellationToken))
+            {
+                    if(session.ClientReferenceId == clientReferenceId)
+                {
+                    var statusReturn = new PaymentStatusResponse
+                    {
+                        SessionId = session.Id,
+                        SessionStatus = session.Status,
+                        PaymentStatus = session.PaymentStatus,
+                        PaymentIntentId = session.PaymentIntentId,
+                        ClientReferenceId = session.ClientReferenceId
+                    };
+                    matchingSessions.Add(statusReturn);
+                }
+            }
+        }
+        
+        catch (StripeException ex)
+        {
+            _logger.LogError(ex,
+                "Failed to retrieve Stripe Checkout Sessions for ClientReferenceId {ClientReferenceId}",
+                clientReferenceId);
+
+            return new CheckoutSessionLookupResponse
+            {
+                ErrorMessage = Error.StripeServiceUnavailable
+            };
+        }
+
+        if(matchingSessions.Count == 0)
+        {
+            return new CheckoutSessionLookupResponse
+            {
+                ErrorMessage = Error.CheckoutSessionNotFound
+            };
+        }
+        var nullCheckForStatus = matchingSessions.Any(x => string.IsNullOrWhiteSpace(x.SessionStatus)
+            || string.IsNullOrWhiteSpace(x.PaymentStatus));
+        if(nullCheckForStatus)
+        {
+            return new CheckoutSessionLookupResponse
+            {
+                ErrorMessage = Error.StripeStatusIsNull
+            };
+        }
+        if(matchingSessions.Count > 1)
+        {
+            _logger.LogError(
+                "Found {SessionCount} Stripe Checkout Sessions for ClientReferenceId {ClientReferenceId}. Manual or automated reconciliation is required.",
+                matchingSessions.Count,
+                clientReferenceId);
+            return new CheckoutSessionLookupResponse
+            {
+                MatchingSession = matchingSessions,
+                ErrorMessage = Error.MultipleCheckoutSessionFound
+            };
+        }
+
+        return new CheckoutSessionLookupResponse
+        {
+            MatchingSession = matchingSessions
+        };
+
+
+    }
 
     private Error ValidateRefund(Refund? createRefund)
     {

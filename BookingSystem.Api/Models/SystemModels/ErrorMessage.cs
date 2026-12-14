@@ -110,7 +110,11 @@ public enum Error
     HandleRefundWebhookConcurrencyFailed,
     DbUpdateExceptionFailureForHandleRefund,
     PaymentAmountAndRefundAmountDosentMatch,
-    PaymentRequiresAction
+    PaymentRequiresAction,
+    ClientReferenceIdIsEmpty,
+    InvalidCreatedAtUtc,
+    CheckoutSessionNotFound,
+    MultipleCheckoutSessionFound
 
 
 
