@@ -57,11 +57,15 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<PaymentModell>()
             .Property(x => x.RowVersion)
             .IsRowVersion();
+        builder.Entity<DuplicatePayment>()
+            .HasIndex(x => x.StripeCheckOutSessionId)
+            .IsUnique();
             
     }
     public DbSet<Court> Courts { get; set; }
     public DbSet<Booking> Bookings { get; set; }
     public DbSet<BookingSlot> BookingSlots { get; set; }
     public DbSet<PaymentModell> PaymentModell {get;set;}
+    public DbSet<DuplicatePayment> DuplicatePayments {get;set;}
 
 }

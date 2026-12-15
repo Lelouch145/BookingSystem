@@ -17,7 +17,7 @@ namespace BookingSystem.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.28")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -197,6 +197,40 @@ namespace BookingSystem.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("Courts");
+                });
+
+            modelBuilder.Entity("BookingSystem.Api.Models.SystemModels.DuplicatePayment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("PaymentId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StripeCheckOutSessionId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("StripePaymentIntentId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("StripeRefundId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentId");
+
+                    b.HasIndex("StripeCheckOutSessionId")
+                        .IsUnique();
+
+                    b.ToTable("DuplicatePayments");
                 });
 
             modelBuilder.Entity("BookingSystem.Api.Models.SystemModels.PaymentModell", b =>
@@ -419,6 +453,17 @@ namespace BookingSystem.Api.Migrations
                     b.Navigation("Court");
                 });
 
+            modelBuilder.Entity("BookingSystem.Api.Models.SystemModels.DuplicatePayment", b =>
+                {
+                    b.HasOne("BookingSystem.Api.Models.SystemModels.PaymentModell", "Payment")
+                        .WithMany("DuplicatePayments")
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Payment");
+                });
+
             modelBuilder.Entity("BookingSystem.Api.Models.SystemModels.PaymentModell", b =>
                 {
                     b.HasOne("BookingSystem.Api.Models.SystemModels.Booking", "Booking")
@@ -496,6 +541,11 @@ namespace BookingSystem.Api.Migrations
             modelBuilder.Entity("BookingSystem.Api.Models.SystemModels.Court", b =>
                 {
                     b.Navigation("Bookings");
+                });
+
+            modelBuilder.Entity("BookingSystem.Api.Models.SystemModels.PaymentModell", b =>
+                {
+                    b.Navigation("DuplicatePayments");
                 });
 #pragma warning restore 612, 618
         }

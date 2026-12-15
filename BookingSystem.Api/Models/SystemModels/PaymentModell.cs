@@ -1,3 +1,5 @@
+using BookingSystem.Api.Models.StripeModels;
+
 namespace BookingSystem.Api.Models.SystemModels;
 
 public class PaymentModell
@@ -13,5 +15,6 @@ public class PaymentModell
     public string? StripeRefundId {get;set;}
     public DateTime CreatedAtUtc {get;set;} = DateTime.UtcNow;
     public byte[] RowVersion {get;set;} = null!;
+    public List<DuplicatePayment> DuplicatePayments {get;set;} = new(); 
 
 }
