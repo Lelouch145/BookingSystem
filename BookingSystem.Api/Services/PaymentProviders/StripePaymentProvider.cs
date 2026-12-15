@@ -27,6 +27,7 @@ public class StripePaymentProvider : IPaymentProvider
             SuccessUrl = "http://localhost:5183/payment/success",
             CancelUrl = "http://localhost:5183/payment/cancel",
             ClientReferenceId = paymentId.ToString(),
+            
 
             LineItems = new List<SessionLineItemOptions>
             {
@@ -47,12 +48,15 @@ public class StripePaymentProvider : IPaymentProvider
                 }
             }
         };
-
+        var requestOptions = new RequestOptions
+        {
+            IdempotencyKey = $"checkout-{paymentId}"
+        };
         var service = new SessionService(_stripeClient);
         Session session;
         try
         {
-            session = await service.CreateAsync(options);
+            session = await service.CreateAsync(options, requestOptions);
         }
         catch(StripeException ex)
         {

@@ -15,6 +15,8 @@ using BookingSystem.Api.Models.ResponseModel;
 using BookingSystem.Api.Models.StripeModels;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.VisualBasic;
+using Moq.Protected;
+using System.Net;
 namespace BookingSystem.Tests;
 
 public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetime
@@ -384,6 +386,57 @@ public class CreateCheckoutTests : IClassFixture<DatabaseFixture>, IAsyncLifetim
 
         Assert.Equal(Error.CouldNotUpdatepaymentStatus, payment.ErrorMessage);
 
+    }    [Fact]
+    public async Task StartPayment_UsesDeterministicIdempotencyKey()
+    {
+        var (helper, stripeClient, dbContext, paymentLogger, mock, bookingTimeService, bookingHoldService, dbContextFactory, createBooking, _, newUser) = await CreateSetupCheckout();
+
+        var idempotencyKeys = new List<string>();
+        var mockHttp = new Mock<HttpMessageHandler>();
+
+        mockHttp.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>((request, _) =>
+            {
+                var key = request.Headers.GetValues("Idempotency-Key").Single();
+                idempotencyKeys.Add(key);
+            })
+            .ReturnsAsync(() => new HttpResponseMessage
+            {
+                StatusCode = HttpStatusCode.OK,
+                Content = new StringContent(
+                    """
+                    {
+                        "id": "cs_test_123",
+                        "object": "checkout.session",
+                        "url": "https://checkout.stripe.com/test"
+                    }
+                    """)
+            });
+
+        using var httpClient = new HttpClient(mockHttp.Object);
+
+        stripeClient = new StripeClient("sk_test_fake", 
+            httpClient: new SystemNetHttpClient(httpClient));
+
+        var logger = NullLogger<StripePaymentProvider>.Instance;
+        var stripeService = new StripePaymentProvider(stripeClient, logger);
+
+        var cache = helper.DistributedCache();
+        var bookingMock = new Mock<IBookingService>();
+        var paymentService = new PaymentService(dbContext, stripeService, paymentLogger, dbContextFactory, cache, bookingMock.Object);
+
+        var test = await paymentService.StartPaymentAsync(newUser.Id, createBooking.ClientBooking.Id);
+
+        var getPayment = await dbContext.PaymentModell.AsNoTracking().FirstAsync(x => x.BookingId == createBooking.ClientBooking.Id);
+
+        Assert.Equal(Error.none, test.ErrorMessage);
+        Assert.Single(idempotencyKeys);
+        Assert.Equal($"checkout-{getPayment.Id}", idempotencyKeys[0]);
+        Assert.Equal("cs_test_123", getPayment.StripeCheckOutSessionId);
     }
 
     private async Task<(HelperUnit helper, StripeClient stripeClient, AppDbContext dbContext, ILogger<PaymentService> paymentLogger, Mock<IPaymentProvider> mock, BookingTimeService bookingTimeService, Mock<IBookingHoldService> bookingHoldService, IDbContextFactory<AppDbContext> dbContextFactory, BookingResult createBooking, PaymentService paymentService, ApplicationUser newUser)> CreateSetupCheckout()
