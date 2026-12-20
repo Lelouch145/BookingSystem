@@ -210,6 +210,12 @@ namespace BookingSystem.Api.Migrations
                     b.Property<int>("PaymentId")
                         .HasColumnType("int");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -265,7 +271,7 @@ namespace BookingSystem.Api.Migrations
                         .HasColumnType("int");
 
                     b.Property<string>("StripeCheckOutSessionId")
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<string>("StripePaymentIntentId")
                         .HasColumnType("nvarchar(max)");
@@ -278,6 +284,10 @@ namespace BookingSystem.Api.Migrations
                     b.HasIndex("BookingId")
                         .IsUnique()
                         .HasFilter("[Status] = 0");
+
+                    b.HasIndex("StripeCheckOutSessionId")
+                        .IsUnique()
+                        .HasFilter("[StripeCheckOutSessionId] IS NOT NULL");
 
                     b.ToTable("PaymentModell");
                 });

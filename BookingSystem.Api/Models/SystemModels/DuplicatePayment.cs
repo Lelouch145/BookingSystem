@@ -9,4 +9,5 @@ public class DuplicatePayment
     public string? StripePaymentIntentId {get;set;} = "";
     public string? StripeRefundId {get;set;} = "";
     public PaymentStatus Status {get;set;}
+    public byte[] RowVersion {get;set;} = null!;
 }
