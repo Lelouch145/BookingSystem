@@ -114,7 +114,9 @@ public enum Error
     ClientReferenceIdIsEmpty,
     InvalidCreatedAtUtc,
     CheckoutSessionNotFound,
-    MultipleCheckoutSessionFound
+    MultipleCheckoutSessionFound,
+    CheckoutSessionRecoveryConcurrencyConflict,
+    CheckoutSessionRecoveryUpdateFailed
 
 
 

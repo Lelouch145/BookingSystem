@@ -9,5 +9,7 @@ public interface IPaymentProvider
     Task <PaymentStatusResponse> ExpireCheckoutSessionAsync(string sessionId);
     Task<PaymentStatusResponse> GetPaymentStatusAsync(string sessionId);
     Task<StripeRefundResponse> CreateRefundAsync(string sessionId, CancellationToken cancellationToken);
+    Task<CheckoutSessionLookupResponse> FindCheckoutSessionByPaymentIdAsync(string clientReferenceId,
+        DateTime createdAtUtc, CancellationToken cancellationToken);
 
 }
