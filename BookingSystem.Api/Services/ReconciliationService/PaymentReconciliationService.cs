@@ -101,7 +101,7 @@ public class PaymentReconciliationService
         }
         try
         {
-            await _dbContext.SaveChangesAsync();
+            await _dbContext.SaveChangesAsync(cancellationToken);
         }
         catch(DbUpdateConcurrencyException concurrency)
         {
@@ -312,7 +312,7 @@ public class PaymentReconciliationService
             {
                 return new CheckoutSessionRecoveryResponse
                 {
-                    ErrorMessage = Error.PaymentSessionMismatch
+                    ErrorMessage = Error.DuplicateSharesMainPaymentIntentId
                 };
             }
             var paymentIntentIdMismatchBetweenStripeDuplicateAndDatabaseDuplicate = !string.IsNullOrWhiteSpace(existingDuplicateinDatabase.StripePaymentIntentId)
@@ -455,12 +455,12 @@ public class PaymentReconciliationService
                 && !currentPayment.DuplicatePayments.Any(x => x.StripeCheckOutSessionId == mainSession.SessionId);
             if(mainSessionMatchesExpectedIdentifiersAndIsNotRegisteredAsDuplicate)
             {
-                foreach(var dubblet in payment.DuplicatePayments)
+                foreach(var expectedDuplicate in payment.DuplicatePayments)
                 {
-                    var getDubblet = currentPayment.DuplicatePayments.FirstOrDefault(
-                        x => x.StripeCheckOutSessionId == dubblet.StripeCheckOutSessionId
+                    var currentDatabaseDuplicate = currentPayment.DuplicatePayments.FirstOrDefault(
+                        x => x.StripeCheckOutSessionId == expectedDuplicate.StripeCheckOutSessionId
                     );
-                    if(getDubblet == null)
+                    if(currentDatabaseDuplicate == null)
                     {
                         return new CheckoutSessionRecoveryResponse
                         {
@@ -468,13 +468,13 @@ public class PaymentReconciliationService
                         };
                     }
                     var matchesExpectedDuplicateState =
-                        dubblet.StripeCheckOutSessionId == getDubblet.StripeCheckOutSessionId
-                        && (string.IsNullOrWhiteSpace(dubblet.StripePaymentIntentId)
-                            || dubblet.StripePaymentIntentId == getDubblet.StripePaymentIntentId)
-                        && (dubblet.Status == getDubblet.Status
-                            || (dubblet.Status == PaymentStatus.RefundPending
-                                && getDubblet.Status == PaymentStatus.Refunded
-                                && !string.IsNullOrWhiteSpace(getDubblet.StripeRefundId)));
+                        expectedDuplicate.StripeCheckOutSessionId == currentDatabaseDuplicate.StripeCheckOutSessionId
+                        && (string.IsNullOrWhiteSpace(expectedDuplicate.StripePaymentIntentId)
+                            || expectedDuplicate.StripePaymentIntentId == currentDatabaseDuplicate.StripePaymentIntentId)
+                        && (expectedDuplicate.Status == currentDatabaseDuplicate.Status
+                            || (expectedDuplicate.Status == PaymentStatus.RefundPending
+                                && currentDatabaseDuplicate.Status == PaymentStatus.Refunded
+                                && !string.IsNullOrWhiteSpace(currentDatabaseDuplicate.StripeRefundId)));
                     if(!matchesExpectedDuplicateState)
                     {
                         return new CheckoutSessionRecoveryResponse

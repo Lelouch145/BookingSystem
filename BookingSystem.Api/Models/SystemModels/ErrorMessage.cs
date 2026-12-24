@@ -116,7 +116,8 @@ public enum Error
     CheckoutSessionNotFound,
     MultipleCheckoutSessionFound,
     CheckoutSessionRecoveryConcurrencyConflict,
-    CheckoutSessionRecoveryUpdateFailed
+    CheckoutSessionRecoveryUpdateFailed,
+    DuplicateSharesMainPaymentIntentId
 
 
 
