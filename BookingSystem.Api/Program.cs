@@ -25,6 +25,7 @@ using Stripe;
 using Stripe.V2.Core;
 using System.Reflection.Metadata;
 using BookingSystem.Api.Services.PaymentProviders;
+using BookingSystem.Api.Services.ReconciliationService;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -110,6 +111,7 @@ builder.Services.AddScoped<AvailabilityService>();
 builder.Services.AddScoped<IBookingHoldService, BookingHoldService>();
 builder.Services.AddScoped<IPaymentProvider, StripePaymentProvider>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
+builder.Services.AddScoped<IPaymentReconciliationService, PaymentReconciliationService>();
 builder.Services.AddHostedService<ExpirationBackgroundService>();
 var jwtKey = builder.Configuration["JWT:KEY"]
     ?? throw new InvalidOperationException("JWT key is missing");

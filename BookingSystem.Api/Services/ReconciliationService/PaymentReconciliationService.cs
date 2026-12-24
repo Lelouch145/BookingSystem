@@ -11,7 +11,7 @@ using Microsoft.Data.SqlClient;
 
 namespace BookingSystem.Api.Services.ReconciliationService;
 
-public class PaymentReconciliationService
+public class PaymentReconciliationService : IPaymentReconciliationService
 {
     private readonly AppDbContext _dbContext;
     private readonly IPaymentProvider _stripePaymentProvider;
