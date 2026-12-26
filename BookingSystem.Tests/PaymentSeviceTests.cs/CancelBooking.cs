@@ -135,7 +135,7 @@ public class CancelBookingTests : IClassFixture<DatabaseFixture>, IAsyncLifetime
         var processingPayment = new PaymentModell
         {
             BookingId = booking.Id,
-            Status = PaymentStatus.Processing,
+            Status = PaymentStatus.Paid,
             StripeCheckOutSessionId = "cs_processing"
         };
 
@@ -163,7 +163,7 @@ public class CancelBookingTests : IClassFixture<DatabaseFixture>, IAsyncLifetime
         Assert.Equal(PaymentStatus.Pending,
             payments.Single(x => x.Id == pendingPayment.Id).Status);
 
-        Assert.Equal(PaymentStatus.Processing,
+        Assert.Equal(PaymentStatus.Paid,
             payments.Single(x => x.Id == processingPayment.Id).Status);
 
         mock.VerifyNoOtherCalls();

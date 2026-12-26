@@ -283,7 +283,7 @@ namespace BookingSystem.Api.Migrations
 
                     b.HasIndex("BookingId")
                         .IsUnique()
-                        .HasFilter("[Status] = 0");
+                        .HasFilter("[Status] IN (0, 6)");
 
                     b.HasIndex("StripeCheckOutSessionId")
                         .IsUnique()

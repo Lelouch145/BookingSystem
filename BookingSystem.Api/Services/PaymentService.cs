@@ -65,7 +65,9 @@ public class PaymentService : IPaymentService
         }
 
         var booking = await _dbContext.PaymentModell
-            .AnyAsync(x => x.BookingId == bookingId && x.Status == PaymentStatus.Pending);
+            .AnyAsync(x => x.BookingId == bookingId &&(
+                x.Status == PaymentStatus.Pending
+                || x.Status == PaymentStatus.Processing));
 
         if (booking)
         {

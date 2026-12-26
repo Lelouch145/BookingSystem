@@ -52,7 +52,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
         builder.Entity<PaymentModell>()
             .HasIndex(x => x.BookingId)
             .IsUnique()
-            .HasFilter("[Status] = 0");
+            .HasFilter("[Status] IN (0, 6)");
         
         builder.Entity<PaymentModell>()
             .Property(x => x.RowVersion)
